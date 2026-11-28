@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../controllers/auth_controller.dart';
 import '../models/user_model.dart';
+
 import 'home_screen.dart';
 import 'register_screen.dart';
 import 'forgot_password_screen.dart';
+import 'admin_dashboard_screen.dart';
 
 class LoginScreen extends StatefulWidget {
   final String? successMessage;
@@ -17,6 +19,7 @@ class LoginScreen extends StatefulWidget {
 
 class _LoginScreenState extends State<LoginScreen> {
   final _formKey = GlobalKey<FormState>();
+
   final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
 
@@ -47,30 +50,46 @@ class _LoginScreenState extends State<LoginScreen> {
     super.dispose();
   }
 
+  // --------------------------------------------------
+  // EMAIL VALIDATION
+  // --------------------------------------------------
+
   String? _validateEmail(String? value) {
     if (value == null || value.trim().isEmpty) {
-      return 'Please enter your university email';
+      return 'Please enter your email';
     }
 
-    if (!RegExp(r'^[^@\s]+@students\.riphah\.edu\.pk$')
-        .hasMatch(value.trim().toLowerCase())) {
-      return 'Use your @students.riphah.edu.pk email';
+    final email = value.trim().toLowerCase();
+
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      return 'Please enter a valid email';
     }
 
     return null;
   }
+
+  // --------------------------------------------------
+  // PASSWORD VALIDATION
+  // --------------------------------------------------
 
   String? _validatePassword(String? value) {
     if (value == null || value.isEmpty) {
       return 'Please enter your password';
     }
+
     return null;
   }
+
+  // --------------------------------------------------
+  // LOGIN
+  // --------------------------------------------------
 
   Future<void> _login() async {
     FocusScope.of(context).unfocus();
 
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
 
     setState(() {
       _isLoading = true;
@@ -91,18 +110,41 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (user == null) {
       setState(() {
-        _message = 'Invalid email or password.';
+        _message = 'Invalid email or password, or account disabled.';
         _isError = true;
       });
+
       return;
     }
 
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (_) => HomeScreen(userName: user.name, userEmail: user.email),
-      ),
-    );
+    // ADMIN LOGIN
+    if (user.role == UserRole.admin) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => AdminDashboardScreen(
+            adminName: user.name,
+            adminEmail: user.email,
+          ),
+        ),
+      );
+
+      return;
+    }
+
+    // STUDENT LOGIN
+    if (user.role == UserRole.student) {
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) =>
+              HomeScreen(userName: user.name, userEmail: user.email),
+        ),
+      );
+    }
   }
+
+  // --------------------------------------------------
+  // NAVIGATION
+  // --------------------------------------------------
 
   void _goToRegister() {
     Navigator.of(context)
@@ -113,6 +155,10 @@ class _LoginScreenState extends State<LoginScreen> {
     Navigator.of(context)
         .push(MaterialPageRoute(builder: (_) => const ForgotPasswordScreen()));
   }
+
+  // --------------------------------------------------
+  // INPUT DECORATION
+  // --------------------------------------------------
 
   InputDecoration _decoration({
     required String hint,
@@ -151,6 +197,10 @@ class _LoginScreenState extends State<LoginScreen> {
     );
   }
 
+  // --------------------------------------------------
+  // LABEL
+  // --------------------------------------------------
+
   Widget _label(String text) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 7),
@@ -164,6 +214,10 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
   }
+
+  // --------------------------------------------------
+  // BUILD
+  // --------------------------------------------------
 
   @override
   Widget build(BuildContext context) {
@@ -183,7 +237,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // FindIt Logo
+                      // FINDIT LOGO
                       Row(
                         children: [
                           Container(
@@ -195,7 +249,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                             child: const Icon(
                               Icons.search_rounded,
-                              color: Color.fromARGB(255, 247, 244, 244),
+                              color: Colors.white,
                               size: 29,
                             ),
                           ),
@@ -227,7 +281,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       const SizedBox(height: 34),
 
                       const Text(
-                        'Welcome back 👋',
+                        'Welcome back!',
                         style: TextStyle(
                           fontSize: 25,
                           fontWeight: FontWeight.w800,
@@ -244,7 +298,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
                       const SizedBox(height: 27),
 
-                      _label('University email'),
+                      _label('Email'),
 
                       TextFormField(
                         controller: _emailController,
@@ -253,7 +307,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         textInputAction: TextInputAction.next,
                         autocorrect: false,
                         decoration: _decoration(
-                          hint: 'name@students.riphah.edu.pk',
+                          hint: 'Enter your email',
                           icon: Icons.email_outlined,
                         ),
                       ),
@@ -346,17 +400,11 @@ class _LoginScreenState extends State<LoginScreen> {
                                     strokeWidth: 2,
                                   ),
                                 )
-                              : const Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Padding(
-                                    padding: EdgeInsets.only(left: 5),
-                                    child: Text(
-                                      'Log in',
-                                      style: TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
+                              : const Text(
+                                  'Log in',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.bold,
                                   ),
                                 ),
                         ),
