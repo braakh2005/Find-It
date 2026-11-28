@@ -5,10 +5,20 @@ import '../models/user_model.dart';
 class MockData {
   MockData._();
 
+  // --------------------------------------------------
+  // NOTIFIERS
+  // --------------------------------------------------
+
   static final ValueNotifier<int> reportsNotifier = ValueNotifier<int>(0);
+
+  static final ValueNotifier<int> usersNotifier = ValueNotifier<int>(0);
 
   static void _notifyReportsChanged() {
     reportsNotifier.value++;
+  }
+
+  static void _notifyUsersChanged() {
+    usersNotifier.value++;
   }
 
   // --------------------------------------------------
@@ -16,6 +26,15 @@ class MockData {
   // --------------------------------------------------
 
   static final List<UserModel> users = [
+    // ADMIN TEST ACCOUNT
+    const UserModel(
+      name: 'Find It Admin',
+      email: 'admin@findit.test',
+      password: 'Admin123!',
+      role: UserRole.admin,
+    ),
+
+    // STUDENT ACCOUNTS
     const UserModel(
       name: 'Yousef',
       email: 'yousef@students.riphah.edu.pk',
@@ -49,18 +68,31 @@ class MockData {
     return null;
   }
 
+  // --------------------------------------------------
+  // LOGIN
+  // --------------------------------------------------
+
   static UserModel? login(String email, String password) {
     final normalizedEmail = _normalizeEmail(email);
 
+    if (normalizedEmail.isEmpty || password.isEmpty) {
+      return null;
+    }
+
     for (final user in users) {
       if (_normalizeEmail(user.email) == normalizedEmail &&
-          user.password == password) {
+          user.password == password &&
+          user.isActive) {
         return user;
       }
     }
 
     return null;
   }
+
+  // --------------------------------------------------
+  // REGISTER - STUDENTS ONLY
+  // --------------------------------------------------
 
   static UserModel? createAccount({
     required String name,
@@ -80,18 +112,55 @@ class MockData {
       return null;
     }
 
+    // Every new account is a STUDENT.
+    // Registration cannot create an ADMIN account.
     final user = UserModel(
       name: cleanName,
       email: cleanEmail,
       password: password,
+      role: UserRole.student,
+      isActive: true,
     );
 
     users.add(user);
+    _notifyUsersChanged();
+
     return user;
   }
 
   // --------------------------------------------------
-  // REPORTS
+  // ADMIN - STUDENT MANAGEMENT
+  // --------------------------------------------------
+
+  static List<UserModel> getStudents() {
+    return users.where((user) => user.role == UserRole.student).toList();
+  }
+
+  static bool adminSetUserActive({
+    required String email,
+    required bool isActive,
+  }) {
+    final normalizedEmail = _normalizeEmail(email);
+
+    final index = users.indexWhere(
+      (user) =>
+          _normalizeEmail(user.email) == normalizedEmail &&
+          user.role == UserRole.student,
+    );
+
+    if (index == -1) {
+      return false;
+    }
+
+    users[index] = users[index].copyWith(isActive: isActive);
+
+    _notifyUsersChanged();
+
+    return true;
+  }
+
+  // --------------------------------------------------
+  // REPORTS - MOCK DATA
   // --------------------------------------------------
 
   static final List<Map<String, dynamic>> reports = [
@@ -171,6 +240,10 @@ class MockData {
     return (_nextReportId++).toString();
   }
 
+  // --------------------------------------------------
+  // GET REPORTS
+  // --------------------------------------------------
+
   static Map<String, dynamic>? getReportById(String reportId) {
     for (final report in reports) {
       if (report['id'].toString() == reportId.toString()) {
@@ -193,13 +266,23 @@ class MockData {
   static List<Map<String, dynamic>> getReportsByType(String type) {
     final normalizedType = type.toUpperCase();
 
+    final visibleReports = reports.where((report) {
+      return report['reportStatus'] != 'Hidden' &&
+          report['reportStatus'] != 'Rejected';
+    });
+
     if (normalizedType == 'ALL') {
-      return List<Map<String, dynamic>>.from(reports);
+      return visibleReports.toList();
     }
 
-    return reports.where((report) {
+    return visibleReports.where((report) {
       return (report['type'] ?? '').toString().toUpperCase() == normalizedType;
     }).toList();
+  }
+
+  // All reports for Admin Dashboard.
+  static List<Map<String, dynamic>> getAllReportsForAdmin() {
+    return List<Map<String, dynamic>>.from(reports);
   }
 
   // --------------------------------------------------
@@ -220,6 +303,8 @@ class MockData {
     final user = getUserByEmail(ownerEmail);
 
     if (user == null ||
+        user.role != UserRole.student ||
+        !user.isActive ||
         title.trim().isEmpty ||
         category.trim().isEmpty ||
         location.trim().isEmpty ||
@@ -298,7 +383,7 @@ class MockData {
   }
 
   // --------------------------------------------------
-  // EDIT REPORT
+  // STUDENT - EDIT OWN REPORT
   // --------------------------------------------------
 
   static bool updateReport({
@@ -310,14 +395,23 @@ class MockData {
     required String category,
   }) {
     final report = getReportById(reportId);
+    final user = getUserByEmail(currentUserEmail);
 
-    if (report == null) {
+    if (report == null ||
+        user == null ||
+        user.role != UserRole.student ||
+        !user.isActive) {
       return false;
     }
 
     final ownerEmail = _normalizeEmail((report['ownerEmail'] ?? '').toString());
 
     if (ownerEmail != _normalizeEmail(currentUserEmail)) {
+      return false;
+    }
+
+    if (report['reportStatus'] == 'Hidden' ||
+        report['reportStatus'] == 'Rejected') {
       return false;
     }
 
@@ -334,17 +428,24 @@ class MockData {
     report['category'] = category.trim();
 
     _notifyReportsChanged();
+
     return true;
   }
 
   // --------------------------------------------------
-  // DELETE REPORT
+  // STUDENT - DELETE OWN REPORT
   // --------------------------------------------------
 
   static bool deleteReport({
     required String reportId,
     required String currentUserEmail,
   }) {
+    final user = getUserByEmail(currentUserEmail);
+
+    if (user == null || user.role != UserRole.student || !user.isActive) {
+      return false;
+    }
+
     final index = reports.indexWhere(
       (report) => report['id'].toString() == reportId.toString(),
     );
@@ -368,7 +469,60 @@ class MockData {
   }
 
   // --------------------------------------------------
-  // LOST ITEM: MARK AS RETURNED
+  // ADMIN - UPDATE ANY REPORT STATUS
+  // --------------------------------------------------
+
+  static bool adminUpdateReportStatus({
+    required String reportId,
+    required String newStatus,
+  }) {
+    final report = getReportById(reportId);
+
+    if (report == null) {
+      return false;
+    }
+
+    const allowedStatuses = [
+      'Active',
+      'Returned',
+      'Handed Over',
+      'Hidden',
+      'Rejected',
+    ];
+
+    if (!allowedStatuses.contains(newStatus)) {
+      return false;
+    }
+
+    report['reportStatus'] = newStatus;
+
+    _notifyReportsChanged();
+
+    return true;
+  }
+
+  // --------------------------------------------------
+  // ADMIN - DELETE ANY REPORT
+  // --------------------------------------------------
+
+  static bool adminDeleteReport(String reportId) {
+    final index = reports.indexWhere(
+      (report) => report['id'].toString() == reportId.toString(),
+    );
+
+    if (index == -1) {
+      return false;
+    }
+
+    reports.removeAt(index);
+
+    _notifyReportsChanged();
+
+    return true;
+  }
+
+  // --------------------------------------------------
+  // LOST ITEM - MARK AS RETURNED
   // --------------------------------------------------
 
   static bool markLostItemReturned({
@@ -376,8 +530,13 @@ class MockData {
     required String currentUserEmail,
   }) {
     final report = getReportById(reportId);
+    final user = getUserByEmail(currentUserEmail);
 
-    if (report == null || report['type'] != 'LOST') {
+    if (report == null ||
+        user == null ||
+        user.role != UserRole.student ||
+        !user.isActive ||
+        report['type'] != 'LOST') {
       return false;
     }
 
@@ -387,13 +546,14 @@ class MockData {
     }
 
     report['reportStatus'] = 'Returned';
+
     _notifyReportsChanged();
 
     return true;
   }
 
   // --------------------------------------------------
-  // FOUND ITEM: CLAIM AN ITEM
+  // FOUND ITEM - CLAIM AN ITEM
   // --------------------------------------------------
 
   static bool claimFoundItem({
@@ -401,14 +561,19 @@ class MockData {
     required String currentUserEmail,
   }) {
     final report = getReportById(reportId);
+    final user = getUserByEmail(currentUserEmail);
 
     if (report == null ||
+        user == null ||
+        user.role != UserRole.student ||
+        !user.isActive ||
         report['type'] != 'FOUND' ||
         report['reportStatus'] != 'Active') {
       return false;
     }
 
     final email = _normalizeEmail(currentUserEmail);
+
     final ownerEmail = _normalizeEmail((report['ownerEmail'] ?? '').toString());
 
     if (email.isEmpty || email == ownerEmail) {
@@ -422,6 +587,7 @@ class MockData {
     }
 
     claimedEmails.add(email);
+
     _notifyReportsChanged();
 
     return true;
@@ -442,17 +608,21 @@ class MockData {
 
     if (existing is List) {
       final converted = existing.map((e) => e.toString()).toList();
+
       report['claimedByEmails'] = converted;
+
       return converted;
     }
 
     final newList = <String>[];
+
     report['claimedByEmails'] = newList;
+
     return newList;
   }
 
   // --------------------------------------------------
-  // FOUND ITEM: MARK AS HANDED OVER
+  // FOUND ITEM - MARK AS HANDED OVER
   // --------------------------------------------------
 
   static bool markFoundItemHandedOver({
@@ -461,8 +631,12 @@ class MockData {
     required String recipientEmail,
   }) {
     final report = getReportById(reportId);
+    final user = getUserByEmail(currentUserEmail);
 
     if (report == null ||
+        user == null ||
+        user.role != UserRole.student ||
+        !user.isActive ||
         report['type'] != 'FOUND' ||
         report['reportStatus'] != 'Active') {
       return false;
@@ -479,6 +653,12 @@ class MockData {
       return false;
     }
 
+    final recipientUser = getUserByEmail(recipient);
+
+    if (recipientUser == null || !recipientUser.isActive) {
+      return false;
+    }
+
     final claimedEmails = getClaimedEmails(reportId);
 
     if (!claimedEmails.contains(recipient)) {
@@ -489,6 +669,7 @@ class MockData {
     report['handedOverToEmail'] = recipient;
 
     _notifyReportsChanged();
+
     return true;
   }
 }
