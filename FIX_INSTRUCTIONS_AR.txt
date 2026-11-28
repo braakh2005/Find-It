@@ -1,0 +1,19 @@
+مشروع Find It - النسخة المنظّمة
+
+1) فك ضغط الملف وافتح مجلد find_it نفسه في VS Code (المجلد الذي يحتوي pubspec.yaml).
+2) تأكد من تثبيت Flutter وDart وإضافة Flutter extension إلى VS Code.
+3) افتح Terminal داخل مجلد المشروع ونفّذ:
+   flutter doctor
+   flutter clean
+   flutter pub get
+   dart analyze
+   flutter run
+4) لا تنسخ ملف android/local.properties من جهاز آخر. عند تنفيذ أوامر Flutter سيُنشأ المسار المحلي المناسب تلقائياً.
+
+ملاحظات التعديلات:
+- إزالة تعريف UserModel المكرر من mock_data.dart وربطه بالكلاس الموجود في models/user_model.dart.
+- استكمال models/report_model.dart بكلاس ReportModel وتحويلات Map.
+- حذف android/local.properties لأنه يحتوي مسار Flutter خاصاً بجهاز آخر.
+- لم يتم تغيير واجهات الشاشات أو تصميمها.
+
+تنبيه: لا يمكن تأكيد نجاح البناء النهائي على هذا الجهاز لأن Flutter SDK غير متاح في بيئة الفحص هنا. بعد تنفيذ dart analyze وflutter run على جهازك، أرسل أي أخطاء متبقية وسأعالجها.
