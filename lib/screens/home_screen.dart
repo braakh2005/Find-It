@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 
-import '../data/mock_data.dart';
+import '../models/category_model.dart';
+import '../models/report_model.dart';
+import '../repositories/category_repository.dart';
+import '../repositories/report_repository.dart';
+
 import 'item_details_screen.dart';
 import 'login_screen.dart';
 import 'my_reports_screen.dart';
@@ -26,17 +30,82 @@ class _HomeScreenState extends State<HomeScreen> {
   String _selectedCategory = 'All';
   String _searchQuery = '';
 
-  final List<String> _categories = [
-    'All',
-    'Books & Stationery',
-    'Electronics',
-    'Personal Items',
-    'ID Cards',
-    'Bags',
-    'Keys',
-  ];
+  final CategoryRepository _categoryRepository = CategoryRepository();
+  final ReportRepository _reportRepository = ReportRepository();
 
-  // Confirm before logging out.
+  List<CategoryModel> _categories = [];
+  List<ReportModel> _reports = [];
+
+  bool _isLoadingCategories = true;
+  bool _isLoadingReports = true;
+
+  String? _categoryError;
+  String? _reportsError;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _loadCategories();
+    _loadReports();
+  }
+
+  // تحميل التصنيفات من قاعدة البيانات.
+  Future<void> _loadCategories() async {
+    try {
+      final categories =
+      await _categoryRepository.getActiveCategories();
+
+      if (!mounted) return;
+
+      setState(() {
+        _categories = categories;
+        _isLoadingCategories = false;
+        _categoryError = null;
+
+        if (_selectedCategory != 'All' &&
+            !_categories.any(
+                  (category) => category.name == _selectedCategory,
+            )) {
+          _selectedCategory = 'All';
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoadingCategories = false;
+        _categoryError =
+        'Could not load categories. Please try again.';
+      });
+    }
+  }
+
+  // تحميل التقارير من MySQL.
+  Future<void> _loadReports() async {
+    try {
+      final reports =
+      await _reportRepository.getAllReportsFromDatabase();
+
+      if (!mounted) return;
+
+      setState(() {
+        _reports = reports;
+        _isLoadingReports = false;
+        _reportsError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoadingReports = false;
+        _reportsError =
+        'Could not load reports. Please try again.';
+      });
+    }
+  }
+
+  // تأكيد تسجيل الخروج.
   Future<void> _confirmLogout() async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -70,8 +139,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (confirmed == true && mounted) {
       Navigator.of(context).pushAndRemoveUntil(
-        MaterialPageRoute(builder: (context) => const LoginScreen()),
-        (route) => false,
+        MaterialPageRoute(
+          builder: (context) => const LoginScreen(),
+        ),
+            (route) => false,
       );
     }
   }
@@ -80,14 +151,20 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final pages = [
       _buildHomePage(),
-      MyReportsScreen(userName: widget.userName, userEmail: widget.userEmail),
+      MyReportsScreen(
+        userName: widget.userName,
+        userEmail: widget.userEmail,
+      ),
       _buildProfilePage(),
     ];
 
     return Scaffold(
       backgroundColor: const Color(0xFFF7F8FA),
       body: SafeArea(
-        child: IndexedStack(index: _selectedIndex, children: pages),
+        child: IndexedStack(
+          index: _selectedIndex,
+          children: pages,
+        ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedIndex,
@@ -119,236 +196,352 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  // الصفحة الرئيسية.
   Widget _buildHomePage() {
-    return AnimatedBuilder(
-      animation: MockData.reportsNotifier,
-      builder: (context, child) {
-        final reports = MockData.reports.where((report) {
-          final matchesCategory =
-              _selectedCategory == 'All' ||
-              report['category'] == _selectedCategory;
+    final query = _searchQuery.trim().toLowerCase();
 
-          final query = _searchQuery.trim().toLowerCase();
+    final reports = _reports.where((report) {
+      final matchesCategory =
+          _selectedCategory == 'All' ||
+              report.category == _selectedCategory;
 
-          final matchesSearch =
-              query.isEmpty ||
-              (report['title'] ?? '').toString().toLowerCase().contains(
-                query,
-              ) ||
-              (report['location'] ?? '').toString().toLowerCase().contains(
-                query,
-              ) ||
-              (report['category'] ?? '').toString().toLowerCase().contains(
-                query,
-              );
+      final matchesSearch =
+          query.isEmpty ||
+              report.title.toLowerCase().contains(query) ||
+              report.location.toLowerCase().contains(query) ||
+              report.category.toLowerCase().contains(query);
 
-          return matchesCategory && matchesSearch;
-        }).toList();
+      return matchesCategory && matchesSearch;
+    }).toList();
 
-        return ListView(
-          padding: const EdgeInsets.all(20),
+    return ListView(
+      padding: const EdgeInsets.all(20),
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Hello,',
-                        style: TextStyle(fontSize: 16, color: Colors.grey),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        widget.userName,
-                        style: const TextStyle(
-                          fontSize: 26,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF172B4D),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE1E9FF),
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: const Icon(
-                    Icons.search,
-                    color: Color(0xFF3156A3),
-                    size: 28,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 24),
-
-            const Text(
-              'Lost something?',
-              style: TextStyle(
-                fontSize: 23,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF172B4D),
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Find your belongings or help someone find theirs.',
-              style: TextStyle(fontSize: 14, color: Colors.black54),
-            ),
-            const SizedBox(height: 20),
-
-            TextField(
-              onChanged: (value) {
-                setState(() {
-                  _searchQuery = value;
-                });
-              },
-              decoration: InputDecoration(
-                hintText: 'Search items or locations...',
-                prefixIcon: const Icon(Icons.search),
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide.none,
-                ),
-              ),
-            ),
-            const SizedBox(height: 20),
-
-            Row(
-              children: [
-                Expanded(
-                  child: _buildActionButton(
-                    label: 'Report Lost',
-                    icon: Icons.search_off,
-                    color: const Color(0xFF3156A3),
-                    onTap: () async {
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const ReportLostScreen(),
-                        ),
-                      );
-
-                      if (mounted) {
-                        setState(() {});
-                      }
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _buildActionButton(
-                    label: 'Report Found',
-                    icon: Icons.inventory_2_outlined,
-                    color: const Color(0xFF16856B),
-                    onTap: () async {
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const ReportFoundScreen(),
-                        ),
-                      );
-
-                      if (mounted) {
-                        setState(() {});
-                      }
-                    },
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 26),
-
-            const Text(
-              'Browse Categories',
-              style: TextStyle(
-                fontSize: 19,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF172B4D),
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            SizedBox(
-              height: 42,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: _categories.length,
-                separatorBuilder: (context, index) => const SizedBox(width: 8),
-                itemBuilder: (context, index) {
-                  final category = _categories[index];
-                  final selected = category == _selectedCategory;
-
-                  return ChoiceChip(
-                    label: Text(category),
-                    selected: selected,
-                    onSelected: (_) {
-                      setState(() {
-                        _selectedCategory = category;
-                      });
-                    },
-                    selectedColor: const Color(0xFF3156A3),
-                    backgroundColor: Colors.white,
-                    labelStyle: TextStyle(
-                      color: selected ? Colors.white : Colors.black87,
-                      fontWeight: FontWeight.w500,
-                    ),
-                    side: BorderSide.none,
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 24),
-
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Recent Reports',
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Hello,',
                     style: TextStyle(
-                      fontSize: 19,
+                      fontSize: 16,
+                      color: Colors.grey,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    widget.userName,
+                    style: const TextStyle(
+                      fontSize: 26,
                       fontWeight: FontWeight.bold,
                       color: Color(0xFF172B4D),
                     ),
                   ),
+                ],
+              ),
+            ),
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(
+                color: const Color(0xFFE1E9FF),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: const Icon(
+                Icons.search,
+                color: Color(0xFF3156A3),
+                size: 28,
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 24),
+
+        const Text(
+          'Lost something?',
+          style: TextStyle(
+            fontSize: 23,
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF172B4D),
+          ),
+        ),
+
+        const SizedBox(height: 8),
+
+        const Text(
+          'Find your belongings or help someone find theirs.',
+          style: TextStyle(
+            fontSize: 14,
+            color: Colors.black54,
+          ),
+        ),
+
+        const SizedBox(height: 20),
+
+        TextField(
+          onChanged: (value) {
+            setState(() {
+              _searchQuery = value;
+            });
+          },
+          decoration: InputDecoration(
+            hintText: 'Search items or locations...',
+            prefixIcon: const Icon(Icons.search),
+            filled: true,
+            fillColor: Colors.white,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 20),
+
+        Row(
+          children: [
+            Expanded(
+              child: _buildActionButton(
+                label: 'Report Lost',
+                icon: Icons.search_off,
+                color: const Color(0xFF3156A3),
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => ReportLostScreen(
+                          userEmail: widget.userEmail,
+                        ),
+                    ),
+                  );
+
+                  if (mounted) {
+                    _loadReports();
+                  }
+                },
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _buildActionButton(
+                label: 'Report Found',
+                icon: Icons.inventory_2_outlined,
+                color: const Color(0xFF16856B),
+                onTap: () async {
+                  await Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => ReportFoundScreen(
+                        userEmail: widget.userEmail,
+                      ),
+                    ),
+                  );
+
+                  if (mounted) {
+                    _loadReports();
+                  }
+                },
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 26),
+
+        const Text(
+          'Browse Categories',
+          style: TextStyle(
+            fontSize: 19,
+            fontWeight: FontWeight.bold,
+            color: Color(0xFF172B4D),
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        _buildCategoriesSection(),
+
+        const SizedBox(height: 24),
+
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Recent Reports',
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF172B4D),
                 ),
+              ),
+            ),
+            Text(
+              '${reports.length} items',
+              style: const TextStyle(color: Colors.grey),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 12),
+
+        if (_isLoadingReports)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 36),
+            child: Center(
+              child: CircularProgressIndicator(
+                color: Color(0xFF3156A3),
+              ),
+            ),
+          )
+        else if (_reportsError != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Column(
+              children: [
+                const Icon(
+                  Icons.error_outline,
+                  size: 45,
+                  color: Colors.redAccent,
+                ),
+                const SizedBox(height: 10),
                 Text(
-                  '${reports.length} items',
+                  _reportsError!,
+                  textAlign: TextAlign.center,
                   style: const TextStyle(color: Colors.grey),
+                ),
+                TextButton.icon(
+                  onPressed: () {
+                    setState(() {
+                      _isLoadingReports = true;
+                      _reportsError = null;
+                    });
+
+                    _loadReports();
+                  },
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry'),
                 ),
               ],
             ),
-            const SizedBox(height: 12),
-
-            if (reports.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 36),
-                child: Column(
-                  children: [
-                    Icon(Icons.search_off, size: 54, color: Colors.grey),
-                    SizedBox(height: 12),
-                    Text(
-                      'No reports found.',
-                      style: TextStyle(fontSize: 16, color: Colors.grey),
+          )
+        else if (reports.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 36),
+              child: Column(
+                children: [
+                  Icon(
+                    Icons.search_off,
+                    size: 54,
+                    color: Colors.grey,
+                  ),
+                  SizedBox(height: 12),
+                  Text(
+                    'No reports found.',
+                    style: TextStyle(
+                      fontSize: 16,
+                      color: Colors.grey,
                     ),
-                  ],
-                ),
-              )
-            else
-              ...reports.reversed.map((report) => _buildReportCard(report)),
-          ],
-        );
-      },
+                  ),
+                ],
+              ),
+            )
+          else
+            ...reports.reversed.map(
+                  (report) => _buildReportCard(report),
+            ),
+      ],
     );
   }
 
+  // عرض التصنيفات المحمّلة من قاعدة البيانات.
+  Widget _buildCategoriesSection() {
+    if (_isLoadingCategories) {
+      return const SizedBox(
+        height: 42,
+        child: Center(
+          child: SizedBox(
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: Color(0xFF3156A3),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (_categoryError != null) {
+      return SizedBox(
+        height: 42,
+        child: Center(
+          child: TextButton.icon(
+            onPressed: () {
+              setState(() {
+                _isLoadingCategories = true;
+                _categoryError = null;
+              });
+
+              _loadCategories();
+            },
+            icon: const Icon(Icons.refresh, size: 18),
+            label: const Text('Retry loading categories'),
+          ),
+        ),
+      );
+    }
+
+    final categoryNames = [
+      'All',
+      ..._categories.map((category) => category.name),
+    ];
+
+    return SizedBox(
+      height: 42,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: categoryNames.length,
+        separatorBuilder: (context, index) =>
+        const SizedBox(width: 8),
+        itemBuilder: (context, index) {
+          final category = categoryNames[index];
+
+          final categoryModel =
+          index == 0 ? null : _categories[index - 1];
+
+          final categoryLabel = categoryModel == null
+              ? 'All'
+              : categoryModel.emoji.isEmpty
+              ? categoryModel.name
+              : '${categoryModel.emoji} ${categoryModel.name}';
+
+          final selected = category == _selectedCategory;
+
+          return ChoiceChip(
+            label: Text(categoryLabel),
+            selected: selected,
+            onSelected: (_) {
+              setState(() {
+                _selectedCategory = category;
+              });
+            },
+            selectedColor: const Color(0xFF3156A3),
+            backgroundColor: Colors.white,
+            labelStyle: TextStyle(
+              color: selected ? Colors.white : Colors.black87,
+              fontWeight: FontWeight.w500,
+            ),
+            side: BorderSide.none,
+          );
+        },
+      ),
+    );
+  }
+
+  // زر الإبلاغ عن مفقود أو موجود.
   Widget _buildActionButton({
     required String label,
     required IconData icon,
@@ -360,7 +553,12 @@ class _HomeScreenState extends State<HomeScreen> {
       child: ElevatedButton.icon(
         onPressed: onTap,
         icon: Icon(icon, size: 20),
-        label: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+        label: Text(
+          label,
+          style: const TextStyle(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
         style: ElevatedButton.styleFrom(
           backgroundColor: color,
           foregroundColor: Colors.white,
@@ -373,8 +571,9 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildReportCard(Map<String, dynamic> report) {
-    final isLost = report['type'] == 'LOST';
+  // بطاقة التقرير القادمة من قاعدة البيانات.
+  Widget _buildReportCard(ReportModel report) {
+    final isLost = report.type.toUpperCase() == 'LOST';
 
     return Card(
       color: Colors.white,
@@ -391,13 +590,13 @@ class _HomeScreenState extends State<HomeScreen> {
             context,
             MaterialPageRoute(
               builder: (_) => ItemDetailsScreen(
-                reportId: report['id'].toString(),
+                reportId: report.id,
                 currentUserEmail: widget.userEmail,
               ),
             ),
           ).then((_) {
             if (mounted) {
-              setState(() {});
+              _loadReports();
             }
           });
         },
@@ -415,11 +614,13 @@ class _HomeScreenState extends State<HomeScreen> {
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Text(
-                  (report['emoji'] ?? '📦').toString(),
+                  report.emoji.isEmpty ? '📦' : report.emoji,
                   style: const TextStyle(fontSize: 32),
                 ),
               ),
+
               const SizedBox(width: 14),
+
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -428,7 +629,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       children: [
                         Expanded(
                           child: Text(
-                            (report['title'] ?? 'Untitled item').toString(),
+                            report.title.isEmpty
+                                ? 'Untitled item'
+                                : report.title,
                             style: const TextStyle(
                               fontSize: 16,
                               fontWeight: FontWeight.bold,
@@ -436,18 +639,27 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ),
                         ),
-                        const Icon(Icons.chevron_right, color: Colors.grey),
+                        const Icon(
+                          Icons.chevron_right,
+                          color: Colors.grey,
+                        ),
                       ],
                     ),
+
                     const SizedBox(height: 6),
+
                     Text(
-                      (report['category'] ?? 'Other').toString(),
+                      report.category.isEmpty
+                          ? 'Other'
+                          : report.category,
                       style: const TextStyle(
                         color: Colors.black54,
                         fontSize: 13,
                       ),
                     ),
+
                     const SizedBox(height: 6),
+
                     Row(
                       children: [
                         const Icon(
@@ -458,8 +670,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         const SizedBox(width: 4),
                         Expanded(
                           child: Text(
-                            (report['location'] ?? 'Unknown location')
-                                .toString(),
+                            report.location.isEmpty
+                                ? 'Unknown location'
+                                : report.location,
                             style: const TextStyle(
                               fontSize: 12,
                               color: Colors.grey,
@@ -470,7 +683,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ],
                     ),
+
                     const SizedBox(height: 8),
+
                     Row(
                       children: [
                         _buildTag(
@@ -482,10 +697,12 @@ class _HomeScreenState extends State<HomeScreen> {
                               ? const Color(0xFFB93828)
                               : const Color(0xFF137A4B),
                         ),
+
                         const SizedBox(width: 8),
+
                         Expanded(
                           child: Text(
-                            (report['reportStatus'] ?? 'Active').toString(),
+                            report.reportStatus,
                             style: const TextStyle(
                               fontSize: 12,
                               color: Colors.black54,
@@ -505,9 +722,17 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _buildTag(String label, Color background, Color foreground) {
+  // تصميم شارة LOST أو FOUND.
+  Widget _buildTag(
+      String label,
+      Color background,
+      Color foreground,
+      ) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      padding: const EdgeInsets.symmetric(
+        horizontal: 9,
+        vertical: 5,
+      ),
       decoration: BoxDecoration(
         color: background,
         borderRadius: BorderRadius.circular(6),
@@ -523,17 +748,25 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  // صفحة الملف الشخصي.
   Widget _buildProfilePage() {
     return ListView(
       padding: const EdgeInsets.all(24),
       children: [
         const SizedBox(height: 30),
+
         const CircleAvatar(
           radius: 46,
           backgroundColor: Color(0xFFE1E9FF),
-          child: Icon(Icons.person, size: 50, color: Color(0xFF3156A3)),
+          child: Icon(
+            Icons.person,
+            size: 50,
+            color: Color(0xFF3156A3),
+          ),
         ),
+
         const SizedBox(height: 16),
+
         Text(
           widget.userName,
           textAlign: TextAlign.center,
@@ -543,12 +776,18 @@ class _HomeScreenState extends State<HomeScreen> {
             color: Color(0xFF172B4D),
           ),
         ),
+
         const SizedBox(height: 6),
+
         Text(
           widget.userEmail,
           textAlign: TextAlign.center,
-          style: const TextStyle(color: Colors.black54, fontSize: 14),
+          style: const TextStyle(
+            color: Colors.black54,
+            fontSize: 14,
+          ),
         ),
+
         const SizedBox(height: 32),
 
         _buildProfileTile(
@@ -561,6 +800,7 @@ class _HomeScreenState extends State<HomeScreen> {
             });
           },
         ),
+
         const SizedBox(height: 12),
 
         _buildProfileTile(
@@ -580,12 +820,13 @@ class _HomeScreenState extends State<HomeScreen> {
               children: const [
                 Text(
                   'FindIt helps university students and staff '
-                  'report lost items and find belongings.',
+                      'report lost items and find belongings.',
                 ),
               ],
             );
           },
         ),
+
         const SizedBox(height: 28),
 
         OutlinedButton.icon(
@@ -602,6 +843,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  // عناصر صفحة الملف الشخصي.
   Widget _buildProfileTile({
     required IconData icon,
     required String title,
@@ -613,8 +855,16 @@ class _HomeScreenState extends State<HomeScreen> {
       elevation: 0,
       child: ListTile(
         onTap: onTap,
-        leading: Icon(icon, color: const Color(0xFF3156A3)),
-        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+        leading: Icon(
+          icon,
+          color: const Color(0xFF3156A3),
+        ),
+        title: Text(
+          title,
+          style: const TextStyle(
+            fontWeight: FontWeight.w600,
+          ),
+        ),
         subtitle: Text(subtitle),
         trailing: const Icon(Icons.chevron_right),
       ),

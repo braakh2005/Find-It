@@ -1,10 +1,22 @@
+
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../models/category_model.dart';
+import '../repositories/category_repository.dart';
+import '../repositories/report_repository.dart';
 
 class ReportLostScreen extends StatefulWidget {
-  const ReportLostScreen({super.key});
+  final String userEmail;
+
+  const ReportLostScreen({
+    super.key,
+    required this.userEmail,
+  });
 
   @override
   State<ReportLostScreen> createState() => _ReportLostScreenState();
@@ -12,10 +24,12 @@ class ReportLostScreen extends StatefulWidget {
 
 class _ReportLostScreenState extends State<ReportLostScreen> {
   final _formKey = GlobalKey<FormState>();
-
   final _nameController = TextEditingController();
   final _descriptionController = TextEditingController();
   final _locationController = TextEditingController();
+
+  final CategoryRepository _categoryRepository = CategoryRepository();
+  final ReportRepository _reportRepository = ReportRepository();
 
   final Color blue = const Color(0xFF2563EB);
   final Color lightBlue = const Color(0xFFDBEAFE);
@@ -24,24 +38,25 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
   final Color secondary = const Color(0xFF64748B);
   final Color border = const Color(0xFFE2E8F0);
 
-  final List<String> categories = [
-    'Books',
-    'Electronics',
-    'Keys',
-    'Bags',
-    'Personal Items',
-    'Clothing',
-    'Other',
-  ];
+  List<CategoryModel> _categories = [];
+  bool _isLoadingCategories = true;
+  String? _categoryError;
 
   String? _selectedCategory;
   DateTime? _selectedDate;
   TimeOfDay? _selectedTime;
 
-  // الصورة محفوظة في الذاكرة، وتعمل على Web وMobile.
+  // الصورة للمعاينة ومسارها للحفظ في قاعدة البيانات.
   Uint8List? _selectedImageBytes;
+  String? _selectedImagePath;
 
   bool _isSubmitting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCategories();
+  }
 
   @override
   void dispose() {
@@ -51,10 +66,45 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
     super.dispose();
   }
 
+  // تحميل التصنيفات الفعالة من قاعدة البيانات.
+  Future<void> _loadCategories() async {
+    setState(() {
+      _isLoadingCategories = true;
+      _categoryError = null;
+    });
+
+    try {
+      final categories =
+      await _categoryRepository.getActiveCategories();
+
+      if (!mounted) return;
+
+      setState(() {
+        _categories = categories;
+        _isLoadingCategories = false;
+
+        if (_selectedCategory != null &&
+            !_categories.any(
+                  (item) => item.name == _selectedCategory,
+            )) {
+          _selectedCategory = null;
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoadingCategories = false;
+        _categoryError =
+        'Could not load categories. Please try again.';
+      });
+    }
+  }
+
   Future<void> _pickDate() async {
     final date = await showDatePicker(
       context: context,
-      initialDate: DateTime.now(),
+      initialDate: _selectedDate ?? DateTime.now(),
       firstDate: DateTime(2020),
       lastDate: DateTime.now(),
       builder: (context, child) {
@@ -82,7 +132,7 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
   Future<void> _pickTime() async {
     final time = await showTimePicker(
       context: context,
-      initialTime: TimeOfDay.now(),
+      initialTime: _selectedTime ?? TimeOfDay.now(),
     );
 
     if (time != null && mounted) {
@@ -92,12 +142,10 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
     }
   }
 
-  // اختيار الصورة متوافق مع الويب والجوال.
+  // اختيار الصورة ونسخها إلى مجلد محلي داخل التطبيق.
   Future<void> _pickImage() async {
     try {
-      final picker = ImagePicker();
-
-      final XFile? image = await picker.pickImage(
+      final image = await ImagePicker().pickImage(
         source: ImageSource.gallery,
         imageQuality: 80,
         maxWidth: 1200,
@@ -105,58 +153,49 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
 
       if (image == null) return;
 
-      final Uint8List imageBytes = await image.readAsBytes();
+      final imageBytes = await image.readAsBytes();
+
+      // الحصول على مجلد ملفات التطبيق.
+      final appDirectory =
+      await getApplicationDocumentsDirectory();
+
+      // إنشاء مجلد خاص بصور البلاغات.
+      final imageDirectory = Directory(
+        '${appDirectory.path}/report_images',
+      );
+
+      if (!await imageDirectory.exists()) {
+        await imageDirectory.create(recursive: true);
+      }
+
+      // إنشاء اسم فريد للصورة.
+      final extension = image.name.contains('.')
+          ? image.name.split('.').last
+          : 'jpg';
+
+      final fileName =
+          'report_${DateTime.now().microsecondsSinceEpoch}.$extension';
+
+      final savedImage = File(
+        '${imageDirectory.path}/$fileName',
+      );
+
+      // حفظ الصورة فعلياً على الجهاز.
+      await savedImage.writeAsBytes(imageBytes);
 
       if (!mounted) return;
 
       setState(() {
         _selectedImageBytes = imageBytes;
+        _selectedImagePath = savedImage.path;
       });
     } catch (e) {
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Could not select the image. Please try again.'),
-        ),
+      _showMessage(
+        'Could not save the selected image. Please try again.',
       );
     }
-  }
-
-  Future<void> _submitReport() async {
-    FocusScope.of(context).unfocus();
-
-    if (_selectedDate == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select the date of loss.')),
-      );
-      return;
-    }
-
-    if (!_formKey.currentState!.validate()) {
-      return;
-    }
-
-    setState(() {
-      _isSubmitting = true;
-    });
-
-    // UI demonstration only: no database is connected yet.
-    await Future.delayed(const Duration(milliseconds: 500));
-
-    if (!mounted) return;
-
-    setState(() {
-      _isSubmitting = false;
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Form validated! Database submission will be added later.',
-        ),
-      ),
-    );
   }
 
   String _formatDate(DateTime date) {
@@ -178,7 +217,105 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
     return '${months[date.month - 1]} ${date.day}, ${date.year}';
   }
 
-  Widget _sectionLabel(String text, {bool required = false}) {
+  // تنسيق التاريخ بالشكل الذي تقبله قاعدة MySQL.
+  String _databaseDate(DateTime date) {
+    final year = date.year.toString().padLeft(4, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    final day = date.day.toString().padLeft(2, '0');
+
+    return '$year-$month-$day';
+  }
+
+  void _showMessage(
+      String message, {
+        bool isError = true,
+      }) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: isError
+            ? Colors.red.shade700
+            : Colors.green.shade700,
+      ),
+    );
+  }
+
+  // حفظ البلاغ والصورة في قاعدة البيانات.
+  Future<void> _submitReport() async {
+    FocusScope.of(context).unfocus();
+
+    if (_isLoadingCategories || _categoryError != null) {
+      _showMessage('Please wait until categories are loaded.');
+      return;
+    }
+
+    if (_selectedDate == null) {
+      _showMessage('Please select the date of loss.');
+      return;
+    }
+
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
+
+    if (_selectedCategory == null ||
+        !_categories.any(
+              (item) => item.name == _selectedCategory,
+        )) {
+      _showMessage('Please select a valid category.');
+      return;
+    }
+
+    setState(() {
+      _isSubmitting = true;
+    });
+
+    try {
+      final saved = await _reportRepository.createReport(
+        title: _nameController.text.trim(),
+        type: 'LOST',
+        category: _selectedCategory!,
+        location: _locationController.text.trim(),
+        date: _databaseDate(_selectedDate!),
+        time: _selectedTime?.format(context) ?? '',
+        description: _descriptionController.text.trim(),
+        ownerEmail: widget.userEmail,
+
+        // إرسال مسار الصورة إلى Repository.
+        imagePath: _selectedImagePath,
+      );
+
+      if (!mounted) return;
+
+      if (saved) {
+        _showMessage(
+          'Lost item report submitted successfully.',
+          isError: false,
+        );
+
+        Navigator.pop(context, true);
+      } else {
+        _showMessage(
+          'The report could not be saved. Check your account and category.',
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        _showMessage('Database error: ${e.toString()}');
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
+    }
+  }
+
+  Widget _sectionLabel(
+      String text, {
+        bool required = false,
+      }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 7),
       child: RichText(
@@ -193,7 +330,9 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
             if (required)
               const TextSpan(
                 text: ' *',
-                style: TextStyle(color: Color(0xFFDC2626)),
+                style: TextStyle(
+                  color: Color(0xFFDC2626),
+                ),
               ),
           ],
         ),
@@ -216,7 +355,10 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
       suffixIcon: suffixIcon,
       filled: true,
       fillColor: Colors.white,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 13),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: 13,
+        vertical: 13,
+      ),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(11),
         borderSide: BorderSide(color: border),
@@ -231,11 +373,16 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(11),
-        borderSide: const BorderSide(color: Color(0xFFDC2626)),
+        borderSide: const BorderSide(
+          color: Color(0xFFDC2626),
+        ),
       ),
       focusedErrorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(11),
-        borderSide: const BorderSide(color: Color(0xFFDC2626), width: 1.4),
+        borderSide: const BorderSide(
+          color: Color(0xFFDC2626),
+          width: 1.4,
+        ),
       ),
       errorStyle: const TextStyle(fontSize: 10),
     );
@@ -262,9 +409,11 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
             if (value == null || value.trim().isEmpty) {
               return 'Please enter the item name.';
             }
+
             if (value.trim().length < 2) {
               return 'Item name must contain at least 2 characters.';
             }
+
             return null;
           },
         ),
@@ -273,40 +422,84 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
   }
 
   Widget _buildCategoryField() {
+    Widget categoryField;
+
+    if (_isLoadingCategories) {
+      categoryField = const Padding(
+        padding: EdgeInsets.symmetric(vertical: 12),
+        child: Center(
+          child: CircularProgressIndicator(),
+        ),
+      );
+    } else if (_categoryError != null) {
+      categoryField = Row(
+        children: [
+          Expanded(
+            child: Text(
+              _categoryError!,
+              style: const TextStyle(
+                color: Colors.red,
+                fontSize: 12,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: _loadCategories,
+            child: const Text('Retry'),
+          ),
+        ],
+      );
+    } else if (_categories.isEmpty) {
+      categoryField = const Text(
+        'No active categories are available.',
+        style: TextStyle(
+          color: Colors.red,
+          fontSize: 12,
+        ),
+      );
+    } else {
+      categoryField = DropdownButtonFormField<String>(
+        key: ValueKey(
+          _categories.map((item) => item.id).join(','),
+        ),
+        initialValue: _selectedCategory,
+        isExpanded: true,
+        style: TextStyle(fontSize: 12, color: dark),
+        decoration: _inputDecoration(
+          hint: 'Select a category',
+          prefixIcon: Icon(
+            Icons.category_outlined,
+            size: 17,
+            color: secondary,
+          ),
+        ),
+        items: _categories.map((category) {
+          return DropdownMenuItem<String>(
+            value: category.name,
+            child: Text(
+              '${category.emoji} ${category.name}',
+            ),
+          );
+        }).toList(),
+        onChanged: (value) {
+          setState(() {
+            _selectedCategory = value;
+          });
+        },
+        validator: (value) {
+          if (value == null) {
+            return 'Please select a category.';
+          }
+          return null;
+        },
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _sectionLabel('Category', required: true),
-        DropdownButtonFormField<String>(
-          initialValue: _selectedCategory,
-          isExpanded: true,
-          style: TextStyle(fontSize: 12, color: dark),
-          decoration: _inputDecoration(
-            hint: 'Select a category',
-            prefixIcon: Icon(
-              Icons.category_outlined,
-              size: 17,
-              color: secondary,
-            ),
-          ),
-          items: categories.map((category) {
-            return DropdownMenuItem<String>(
-              value: category,
-              child: Text(category),
-            );
-          }).toList(),
-          onChanged: (value) {
-            setState(() {
-              _selectedCategory = value;
-            });
-          },
-          validator: (value) {
-            if (value == null) {
-              return 'Please select a category.';
-            }
-            return null;
-          },
-        ),
+        categoryField,
       ],
     );
   }
@@ -322,14 +515,18 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
           maxLength: 300,
           textCapitalization: TextCapitalization.sentences,
           style: TextStyle(fontSize: 12, color: dark),
-          decoration: _inputDecoration(hint: 'Describe the lost item...'),
+          decoration: _inputDecoration(
+            hint: 'Describe the lost item...',
+          ),
           validator: (value) {
             if (value == null || value.trim().isEmpty) {
               return 'Please enter a description.';
             }
+
             if (value.trim().length < 10) {
               return 'Please enter at least 10 characters.';
             }
+
             return null;
           },
         ),
@@ -364,7 +561,6 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
     );
   }
 
-  // Date lost فوق Time lost مثل صفحة Report Found.
   Widget _buildDateTimeFields() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -393,9 +589,7 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
             ),
           ),
         ),
-
         const SizedBox(height: 16),
-
         _sectionLabel('Time lost'),
         InkWell(
           onTap: _pickTime,
@@ -403,7 +597,11 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
           child: InputDecorator(
             decoration: _inputDecoration(
               hint: 'Select time',
-              prefixIcon: Icon(Icons.access_time, size: 16, color: secondary),
+              prefixIcon: Icon(
+                Icons.access_time,
+                size: 16,
+                color: secondary,
+              ),
             ),
             child: Text(
               _selectedTime == null
@@ -441,50 +639,61 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
             ),
             child: _selectedImageBytes == null
                 ? Column(
-                    children: [
-                      Icon(Icons.cloud_upload_outlined, size: 30, color: blue),
-                      const SizedBox(height: 7),
-                      Text(
-                        'Tap to upload an image',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: dark,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'JPEG or PNG',
-                        style: TextStyle(fontSize: 10, color: secondary),
-                      ),
-                    ],
-                  )
-                : Column(
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(9),
-                        child: Image.memory(
-                          _selectedImageBytes!,
-                          height: 150,
-                          width: double.infinity,
-                          fit: BoxFit.cover,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      TextButton.icon(
-                        onPressed: () {
-                          setState(() {
-                            _selectedImageBytes = null;
-                          });
-                        },
-                        icon: const Icon(Icons.delete_outline, size: 17),
-                        label: const Text('Remove image'),
-                        style: TextButton.styleFrom(
-                          foregroundColor: Colors.red,
-                        ),
-                      ),
-                    ],
+              children: [
+                Icon(
+                  Icons.cloud_upload_outlined,
+                  size: 30,
+                  color: blue,
+                ),
+                const SizedBox(height: 7),
+                Text(
+                  'Tap to upload an image',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: dark,
                   ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'JPEG or PNG',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: secondary,
+                  ),
+                ),
+              ],
+            )
+                : Column(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(9),
+                  child: Image.memory(
+                    _selectedImageBytes!,
+                    height: 150,
+                    width: double.infinity,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  onPressed: () {
+                    setState(() {
+                      _selectedImageBytes = null;
+                      _selectedImagePath = null;
+                    });
+                  },
+                  icon: const Icon(
+                    Icons.delete_outline,
+                    size: 17,
+                  ),
+                  label: const Text('Remove image'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: Colors.red,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -501,7 +710,10 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
         foregroundColor: dark,
         title: const Text(
           'Report Lost Item',
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ),
       body: SafeArea(
@@ -538,20 +750,20 @@ class _ReportLostScreenState extends State<ReportLostScreen> {
                     ),
                     child: _isSubmitting
                         ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(
-                              color: Colors.white,
-                              strokeWidth: 2,
-                            ),
-                          )
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
                         : const Text(
-                            'Submit Report',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
+                      'Submit Report',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
                 ),
               ],

@@ -1,6 +1,7 @@
+
 import 'package:flutter/material.dart';
 
-import '../data/mock_data.dart';
+import '../repositories/report_repository.dart';
 import 'item_details_screen.dart';
 
 class MyReportsScreen extends StatefulWidget {
@@ -22,28 +23,80 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
   static const Color dark = Color(0xFF0F172A);
   static const Color muted = Color(0xFF64748B);
 
+  final ReportRepository _reportRepository = ReportRepository();
+
   String _selectedType = 'ALL';
 
+  List<Map<String, dynamic>> _reports = [];
+  bool _isLoading = true;
+
+  static const List<String> _categories = [
+    'Personal Items',
+    'Books & Stationery',
+    'Electronics',
+    'Bags',
+    'ID Cards',
+    'Keys',
+    'Other',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadReports();
+  }
+
+  // جلب تقارير المستخدم من قاعدة البيانات.
+  Future<void> _loadReports() async {
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+      });
+    }
+
+    try {
+      final result =
+      await _reportRepository.getReportsFromDatabaseByOwner(
+        widget.userEmail,
+      );
+
+      final loadedReports = result.map((report) {
+        return Map<String, dynamic>.from(report.toMap());
+      }).toList();
+
+      if (!mounted) return;
+
+      setState(() {
+        _reports = loadedReports;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoading = false;
+      });
+
+      _showMessage('Could not load your reports.');
+    }
+  }
+
+  // التقارير حسب الفلتر المختار.
   List<Map<String, dynamic>> get _myReports {
-    return MockData.reports.where((report) {
-      final ownerEmail = (report['ownerEmail'] ?? '')
-          .toString()
-          .trim()
-          .toLowerCase();
-
-      final isMyReport = ownerEmail == widget.userEmail.trim().toLowerCase();
-
+    return _reports.where((report) {
       final type = (report['type'] ?? '').toString().toUpperCase();
 
-      return isMyReport && (_selectedType == 'ALL' || type == _selectedType);
+      return _selectedType == 'ALL' || type == _selectedType;
     }).toList();
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 
+  // فتح تفاصيل التقرير.
   Future<void> _openDetails(Map<String, dynamic> report) async {
     final id = report['id']?.toString();
 
@@ -55,13 +108,15 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) =>
-            ItemDetailsScreen(reportId: id, currentUserEmail: widget.userEmail),
+        builder: (_) => ItemDetailsScreen(
+          reportId: id,
+          currentUserEmail: widget.userEmail,
+        ),
       ),
     );
 
     if (mounted) {
-      setState(() {});
+      await _loadReports();
     }
   }
 
@@ -76,7 +131,9 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
         showCheckmark: false,
         selectedColor: blue,
         backgroundColor: Colors.white,
-        side: BorderSide(color: selected ? blue : const Color(0xFFE2E8F0)),
+        side: BorderSide(
+          color: selected ? blue : const Color(0xFFE2E8F0),
+        ),
         labelStyle: TextStyle(
           color: selected ? Colors.white : muted,
           fontWeight: FontWeight.w600,
@@ -106,24 +163,38 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
     }
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      padding: const EdgeInsets.symmetric(
+        horizontal: 9,
+        vertical: 5,
+      ),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(20),
       ),
       child: Text(
         status,
-        style: TextStyle(color: fg, fontSize: 11, fontWeight: FontWeight.bold),
+        style: TextStyle(
+          color: fg,
+          fontSize: 11,
+          fontWeight: FontWeight.bold,
+        ),
       ),
     );
   }
 
+  // بطاقة التقرير.
   Widget _reportCard(Map<String, dynamic> report) {
     final title = (report['title'] ?? 'Untitled item').toString();
     final type = (report['type'] ?? 'LOST').toString().toUpperCase();
     final category = (report['category'] ?? 'Other').toString();
     final location = (report['location'] ?? 'Unknown location').toString();
-    final status = (report['reportStatus'] ?? 'Active').toString();
+
+    final status = (
+        report['reportStatus'] ??
+            report['status'] ??
+            'Active'
+    ).toString();
+
     final emoji = (report['emoji'] ?? '📦').toString();
 
     return Card(
@@ -152,7 +223,10 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
                       color: const Color(0xFFEFF6FF),
                       borderRadius: BorderRadius.circular(14),
                     ),
-                    child: Text(emoji, style: const TextStyle(fontSize: 34)),
+                    child: Text(
+                      emoji,
+                      style: const TextStyle(fontSize: 34),
+                    ),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -162,7 +236,10 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
                         Wrap(
                           spacing: 6,
                           runSpacing: 6,
-                          children: [_statusBadge(type), _statusBadge(status)],
+                          children: [
+                            _statusBadge(type),
+                            _statusBadge(status),
+                          ],
                         ),
                         const SizedBox(height: 8),
                         Text(
@@ -205,7 +282,10 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
                       ],
                     ),
                   ),
-                  const Icon(Icons.chevron_right, color: muted),
+                  const Icon(
+                    Icons.chevron_right,
+                    color: muted,
+                  ),
                 ],
               ),
               const Divider(height: 24),
@@ -214,16 +294,24 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
                   Expanded(
                     child: OutlinedButton.icon(
                       onPressed: () => _editReport(report),
-                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      icon: const Icon(
+                        Icons.edit_outlined,
+                        size: 18,
+                      ),
                       label: const Text('Edit'),
-                      style: OutlinedButton.styleFrom(foregroundColor: blue),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: blue,
+                      ),
                     ),
                   ),
                   const SizedBox(width: 10),
                   Expanded(
                     child: OutlinedButton.icon(
                       onPressed: () => _deleteReport(report),
-                      icon: const Icon(Icons.delete_outline, size: 18),
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        size: 18,
+                      ),
                       label: const Text('Delete'),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: Colors.red,
@@ -239,6 +327,7 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
     );
   }
 
+  // تعديل التقرير في قاعدة البيانات.
   Future<void> _editReport(Map<String, dynamic> report) async {
     final titleController = TextEditingController(
       text: (report['title'] ?? '').toString(),
@@ -252,19 +341,9 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
       text: (report['location'] ?? '').toString(),
     );
 
-    const categories = [
-      'Personal Items',
-      'Books & Stationery',
-      'Electronics',
-      'Bags',
-      'ID Cards',
-      'Keys',
-      'Other',
-    ];
-
     String category = (report['category'] ?? 'Other').toString();
 
-    if (!categories.contains(category)) {
+    if (!_categories.contains(category)) {
       category = 'Other';
     }
 
@@ -288,10 +367,12 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
                         decoration: const InputDecoration(
                           labelText: 'Item name',
                         ),
-                        validator: (value) =>
-                            value == null || value.trim().isEmpty
-                            ? 'Enter an item name'
-                            : null,
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Enter an item name';
+                          }
+                          return null;
+                        },
                       ),
                       TextFormField(
                         controller: descriptionController,
@@ -299,20 +380,24 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
                           labelText: 'Description',
                         ),
                         maxLines: 3,
-                        validator: (value) =>
-                            value == null || value.trim().isEmpty
-                            ? 'Enter a description'
-                            : null,
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Enter a description';
+                          }
+                          return null;
+                        },
                       ),
                       TextFormField(
                         controller: locationController,
                         decoration: const InputDecoration(
                           labelText: 'Location',
                         ),
-                        validator: (value) =>
-                            value == null || value.trim().isEmpty
-                            ? 'Enter a location'
-                            : null,
+                        validator: (value) {
+                          if (value == null || value.trim().isEmpty) {
+                            return 'Enter a location';
+                          }
+                          return null;
+                        },
                       ),
                       const SizedBox(height: 12),
                       DropdownButtonFormField<String>(
@@ -321,7 +406,7 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
                         decoration: const InputDecoration(
                           labelText: 'Category',
                         ),
-                        items: categories.map((item) {
+                        items: _categories.map((item) {
                           return DropdownMenuItem<String>(
                             value: item,
                             child: Text(item),
@@ -361,19 +446,30 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
       },
     );
 
-    if (saved == true) {
-      final success = MockData.updateReport(
-        reportId: report['id'].toString(),
-        currentUserEmail: widget.userEmail,
-        title: titleController.text.trim(),
-        description: descriptionController.text.trim(),
-        location: locationController.text.trim(),
-        category: category,
-      );
+    if (saved == true && mounted) {
+      try {
+        final success =
+        await _reportRepository.updateReportInDatabase(
+          reportId: report['id'].toString(),
+          currentUserEmail: widget.userEmail,
+          title: titleController.text.trim(),
+          description: descriptionController.text.trim(),
+          location: locationController.text.trim(),
+          category: category,
+        );
 
-      if (mounted) {
-        setState(() {});
-        _showMessage(success ? 'Report updated.' : 'Could not update report.');
+        if (mounted) {
+          if (success) {
+            await _loadReports();
+            _showMessage('Report updated.');
+          } else {
+            _showMessage('Could not update report.');
+          }
+        }
+      } catch (e) {
+        if (mounted) {
+          _showMessage('An error occurred while updating the report.');
+        }
       }
     }
 
@@ -382,6 +478,7 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
     locationController.dispose();
   }
 
+  // حذف التقرير من قاعدة البيانات.
   Future<void> _deleteReport(Map<String, dynamic> report) async {
     final title = (report['title'] ?? 'this report').toString();
 
@@ -411,16 +508,27 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
       ),
     );
 
-    if (confirmed != true) return;
+    if (confirmed != true || !mounted) return;
 
-    final success = MockData.deleteReport(
-      reportId: report['id'].toString(),
-      currentUserEmail: widget.userEmail,
-    );
+    try {
+      final success =
+      await _reportRepository.deleteReportFromDatabase(
+        reportId: report['id'].toString(),
+        currentUserEmail: widget.userEmail,
+      );
 
-    if (mounted) {
-      setState(() {});
-      _showMessage(success ? 'Report deleted.' : 'Could not delete report.');
+      if (mounted) {
+        if (success) {
+          await _loadReports();
+          _showMessage('Report deleted.');
+        } else {
+          _showMessage('Could not delete report.');
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        _showMessage('An error occurred while deleting the report.');
+      }
     }
   }
 
@@ -435,7 +543,10 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
         elevation: 0,
         title: const Text(
           'My Reports',
-          style: TextStyle(color: dark, fontWeight: FontWeight.bold),
+          style: TextStyle(
+            color: dark,
+            fontWeight: FontWeight.bold,
+          ),
         ),
       ),
       body: Column(
@@ -447,7 +558,10 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
                 Expanded(
                   child: Text(
                     '${reports.length} report${reports.length == 1 ? '' : 's'}',
-                    style: const TextStyle(color: muted, fontSize: 14),
+                    style: const TextStyle(
+                      color: muted,
+                      fontSize: 14,
+                    ),
                   ),
                 ),
                 _filterChip('All', 'ALL'),
@@ -457,44 +571,56 @@ class _MyReportsScreenState extends State<MyReportsScreen> {
             ),
           ),
           Expanded(
-            child: reports.isEmpty
+            child: _isLoading
                 ? const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(28),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.inventory_2_outlined,
-                            size: 60,
-                            color: Color(0xFF94A3B8),
-                          ),
-                          SizedBox(height: 14),
-                          Text(
-                            'No reports found',
-                            style: TextStyle(
-                              color: dark,
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          SizedBox(height: 6),
-                          Text(
-                            'Reports you create will appear here.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: muted),
-                          ),
-                        ],
+              child: CircularProgressIndicator(),
+            )
+                : reports.isEmpty
+                ? const Center(
+              child: Padding(
+                padding: EdgeInsets.all(28),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.inventory_2_outlined,
+                      size: 60,
+                      color: Color(0xFF94A3B8),
+                    ),
+                    SizedBox(height: 14),
+                    Text(
+                      'No reports found',
+                      style: TextStyle(
+                        color: dark,
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
-                    itemCount: reports.length,
-                    itemBuilder: (context, index) {
-                      return _reportCard(reports[index]);
-                    },
-                  ),
+                    SizedBox(height: 6),
+                    Text(
+                      'Reports you create will appear here.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: muted),
+                    ),
+                  ],
+                ),
+              ),
+            )
+                : RefreshIndicator(
+              onRefresh: _loadReports,
+              child: ListView.builder(
+                padding: const EdgeInsets.fromLTRB(
+                  20,
+                  8,
+                  20,
+                  24,
+                ),
+                itemCount: reports.length,
+                itemBuilder: (context, index) {
+                  return _reportCard(reports[index]);
+                },
+              ),
+            ),
           ),
         ],
       ),

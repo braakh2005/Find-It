@@ -1,44 +1,105 @@
+
 import '../models/user_model.dart';
 import '../repositories/auth_repository.dart';
 
-/// Applies authentication rules before accessing the repository.
+/// Handles authentication and role-based login rules.
 class AuthService {
   AuthService({AuthRepository? repository})
-    : _repository = repository ?? AuthRepository();
+      : _repository = repository ?? AuthRepository();
 
   final AuthRepository _repository;
 
-  UserModel? login({required String email, required String password}) {
-    final normalizedEmail = email.trim().toLowerCase();
-    if (normalizedEmail.isEmpty || password.isEmpty) return null;
-    if (!_isUniversityEmail(normalizedEmail)) return null;
-    return _repository.login(normalizedEmail, password);
-  }
+  // --------------------------------------------------
+  // LOGIN
+  // --------------------------------------------------
 
-  UserModel? register({
-    required String name,
+  Future<UserModel?> login({
     required String email,
     required String password,
-  }) {
-    final cleanName = name.trim();
-    final cleanEmail = email.trim().toLowerCase();
+  }) async {
+    final normalizedEmail = email.trim().toLowerCase();
 
-    if (cleanName.isEmpty ||
-        password.length < 6 ||
-        !_isUniversityEmail(cleanEmail)) {
+    if (normalizedEmail.isEmpty || password.isEmpty) {
       return null;
     }
 
-    return _repository.register(
+    final user = await _repository.login(
+      normalizedEmail,
+      password,
+    );
+
+    if (user == null) {
+      return null;
+    }
+
+    // Disabled accounts cannot log in.
+    if (!user.isActive) {
+      return null;
+    }
+
+    // Admin uses a predefined account.
+    if (user.role == UserRole.admin) {
+      return user;
+    }
+
+    // Students must use university email.
+    if (user.role == UserRole.student &&
+        _isUniversityEmail(normalizedEmail)) {
+      return user;
+    }
+
+    return null;
+  }
+
+  // --------------------------------------------------
+  // REGISTER - STUDENTS ONLY
+  // --------------------------------------------------
+
+  Future<UserModel?> register({
+    required String name,
+    required String email,
+    required String password,
+  }) async {
+    final cleanName = name.trim();
+    final cleanEmail = email.trim().toLowerCase();
+
+    if (cleanName.isEmpty || cleanName.length < 2) {
+      return null;
+    }
+
+    if (password.length < 6) {
+      return null;
+    }
+
+    if (!_isUniversityEmail(cleanEmail)) {
+      return null;
+    }
+
+    // The registration process creates Student accounts only.
+    return await _repository.register(
       name: cleanName,
       email: cleanEmail,
       password: password,
     );
   }
 
-  UserModel? getUserByEmail(String email) =>
-      _repository.getUserByEmail(email.trim().toLowerCase());
+  // --------------------------------------------------
+  // GET USER
+  // --------------------------------------------------
 
-  bool _isUniversityEmail(String email) =>
-      RegExp(r'^[^@\s]+@students\.riphah\.edu\.pk$').hasMatch(email);
+  Future<UserModel?> getUserByEmail(String email) async {
+    return await _repository.getUserByEmail(
+      email.trim().toLowerCase(),
+    );
+  }
+
+  // --------------------------------------------------
+  // UNIVERSITY EMAIL VALIDATION
+  // --------------------------------------------------
+
+  bool _isUniversityEmail(String email) {
+    return RegExp(
+      r'^[^@\s]+@students\.riphah\.edu\.pk$',
+    ).hasMatch(email);
+  }
 }

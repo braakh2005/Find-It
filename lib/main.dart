@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 
 import 'core/app_colors.dart';
@@ -18,7 +19,9 @@ class FindItApp extends StatelessWidget {
       theme: ThemeData(
         useMaterial3: true,
         scaffoldBackgroundColor: AppColors.background,
-        colorScheme: ColorScheme.fromSeed(seedColor: AppColors.primary),
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: AppColors.primary,
+        ),
       ),
       home: const LoginScreen(),
     );

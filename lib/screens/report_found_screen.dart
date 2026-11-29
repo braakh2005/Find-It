@@ -1,10 +1,22 @@
+
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../models/category_model.dart';
+import '../repositories/category_repository.dart';
+import '../repositories/report_repository.dart';
+import 'dart:io';
+import 'package:path_provider/path_provider.dart';
+
 class ReportFoundScreen extends StatefulWidget {
-  const ReportFoundScreen({super.key});
+  final String userEmail;
+
+  const ReportFoundScreen({
+    super.key,
+    required this.userEmail,
+  });
 
   @override
   State<ReportFoundScreen> createState() => _ReportFoundScreenState();
@@ -17,29 +29,33 @@ class _ReportFoundScreenState extends State<ReportFoundScreen> {
   final _descriptionController = TextEditingController();
   final _locationController = TextEditingController();
 
+  final CategoryRepository _categoryRepository = CategoryRepository();
+  final ReportRepository _reportRepository = ReportRepository();
+
   final Color blue = const Color(0xFF2563EB);
   final Color background = const Color(0xFFF8FAFC);
   final Color dark = const Color(0xFF0F172A);
   final Color secondary = const Color(0xFF64748B);
   final Color border = const Color(0xFFE2E8F0);
 
-  final List<String> _categories = [
-    'Books & Stationery',
-    'Electronics',
-    'Keys',
-    'Bags',
-    'Personal Items',
-    'Clothing',
-    'Other',
-  ];
-
+  List<CategoryModel> _categories = [];
   String? _selectedCategory;
+
   DateTime? _dateFound;
   TimeOfDay? _timeFound;
 
   Uint8List? _selectedImageBytes;
+  String? _selectedImagePath;
 
   bool _isSubmitting = false;
+  bool _isLoadingCategories = true;
+  String? _categoryError;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadCategories();
+  }
 
   @override
   void dispose() {
@@ -47,6 +63,32 @@ class _ReportFoundScreenState extends State<ReportFoundScreen> {
     _descriptionController.dispose();
     _locationController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadCategories() async {
+    setState(() {
+      _isLoadingCategories = true;
+      _categoryError = null;
+    });
+
+    try {
+      final categories =
+      await _categoryRepository.getActiveCategories();
+
+      if (!mounted) return;
+
+      setState(() {
+        _categories = categories;
+        _isLoadingCategories = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoadingCategories = false;
+        _categoryError = 'Unable to load categories.';
+      });
+    }
   }
 
   InputDecoration _decoration({
@@ -61,7 +103,8 @@ class _ReportFoundScreenState extends State<ReportFoundScreen> {
       suffixIcon: suffixIcon,
       filled: true,
       fillColor: Colors.white,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      contentPadding:
+      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
         borderSide: BorderSide(color: border),
@@ -117,7 +160,6 @@ class _ReportFoundScreenState extends State<ReportFoundScreen> {
     bool required = true,
     int maxLines = 1,
     IconData? icon,
-    String? Function(String?)? validator,
   }) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -129,29 +171,106 @@ class _ReportFoundScreenState extends State<ReportFoundScreen> {
           maxLength: maxLines > 1 ? 300 : null,
           style: TextStyle(fontSize: 12, color: dark),
           textCapitalization: TextCapitalization.sentences,
-          decoration:
-              _decoration(
-                hint: hint,
-                prefixIcon: icon == null
-                    ? null
-                    : Icon(icon, size: 17, color: secondary),
-              ).copyWith(
-                alignLabelWithHint: maxLines > 1,
-                counterStyle: TextStyle(fontSize: 10, color: secondary),
+          decoration: _decoration(
+            hint: hint,
+            prefixIcon: icon == null
+                ? null
+                : Icon(icon, size: 17, color: secondary),
+          ).copyWith(
+            alignLabelWithHint: maxLines > 1,
+            counterStyle: TextStyle(fontSize: 10, color: secondary),
+          ),
+          validator: (value) {
+            if (required &&
+                (value == null || value.trim().isEmpty)) {
+              return errorMessage;
+            }
+
+            if (required &&
+                maxLines > 1 &&
+                value!.trim().length < 10) {
+              return 'Please enter at least 10 characters.';
+            }
+
+            return null;
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCategoryField() {
+    if (_isLoadingCategories) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _label('Category', required: true),
+          const LinearProgressIndicator(),
+          const SizedBox(height: 8),
+          Text(
+            'Loading categories...',
+            style: TextStyle(fontSize: 11, color: secondary),
+          ),
+        ],
+      );
+    }
+
+    if (_categoryError != null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _label('Category', required: true),
+          Text(
+            _categoryError!,
+            style: const TextStyle(
+              color: Colors.red,
+              fontSize: 12,
+            ),
+          ),
+          TextButton.icon(
+            onPressed: _loadCategories,
+            icon: const Icon(Icons.refresh, size: 17),
+            label: const Text('Try again'),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _label('Category', required: true),
+        DropdownButtonFormField<String>(
+          initialValue: _selectedCategory,
+          isExpanded: true,
+          style: TextStyle(fontSize: 12, color: dark),
+          decoration: _decoration(
+            hint: 'Select a category',
+            prefixIcon: Icon(
+              Icons.category_outlined,
+              size: 17,
+              color: secondary,
+            ),
+          ),
+          items: _categories.map((category) {
+            return DropdownMenuItem<String>(
+              value: category.name,
+              child: Text(
+                '${category.emoji} ${category.name}',
               ),
-          validator:
-              validator ??
-              (value) {
-                if (required && (value == null || value.trim().isEmpty)) {
-                  return errorMessage;
-                }
-
-                if (required && maxLines > 1 && value!.trim().length < 10) {
-                  return 'Please enter at least 10 characters.';
-                }
-
-                return null;
-              },
+            );
+          }).toList(),
+          onChanged: (value) {
+            setState(() {
+              _selectedCategory = value;
+            });
+          },
+          validator: (value) {
+            if (value == null || value.isEmpty) {
+              return 'Please select a category.';
+            }
+            return null;
+          },
         ),
       ],
     );
@@ -185,7 +304,6 @@ class _ReportFoundScreenState extends State<ReportFoundScreen> {
     }
   }
 
-  // اختيار الصورة متوافق مع الويب والجوال.
   Future<void> _pickImage() async {
     try {
       final picker = ImagePicker();
@@ -198,40 +316,68 @@ class _ReportFoundScreenState extends State<ReportFoundScreen> {
 
       if (image == null) return;
 
-      // نقرأ الصورة خارج setState.
       final Uint8List imageBytes = await image.readAsBytes();
+
+      // الحصول على مجلد التطبيق.
+      final appDirectory = await getApplicationDocumentsDirectory();
+
+      // إنشاء مجلد خاص بصور التقارير.
+      final imageDirectory = Directory(
+        '${appDirectory.path}/report_images',
+      );
+
+      if (!await imageDirectory.exists()) {
+        await imageDirectory.create(recursive: true);
+      }
+
+      // إنشاء اسم فريد للصورة.
+      final extension = image.name.contains('.')
+          ? image.name.split('.').last
+          : 'jpg';
+
+      final fileName =
+          'report_${DateTime.now().microsecondsSinceEpoch}.$extension';
+
+      final savedImage = File(
+        '${imageDirectory.path}/$fileName',
+      );
+
+      // حفظ الصورة على الجهاز.
+      await savedImage.writeAsBytes(imageBytes);
 
       if (!mounted) return;
 
       setState(() {
         _selectedImageBytes = imageBytes;
+        _selectedImagePath = savedImage.path;
       });
     } catch (e) {
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Unable to select the photo.')),
+        const SnackBar(
+          content: Text('Unable to save the selected photo.'),
+        ),
       );
     }
   }
 
   String _formatDate(DateTime date) {
     const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
     ];
 
     return '${months[date.month - 1]} ${date.day}, ${date.year}';
+  }
+
+  // تحويل التاريخ إلى صيغة MySQL.
+  String _databaseDate(DateTime date) {
+    final year = date.year.toString().padLeft(4, '0');
+    final month = date.month.toString().padLeft(2, '0');
+    final day = date.day.toString().padLeft(2, '0');
+
+    return '$year-$month-$day';
   }
 
   Widget _dateField({
@@ -295,58 +441,69 @@ class _ReportFoundScreenState extends State<ReportFoundScreen> {
             ),
             child: _selectedImageBytes == null
                 ? Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.cloud_upload_outlined, color: blue, size: 25),
-                      const SizedBox(width: 10),
-                      Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Tap to upload an image',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: dark,
-                            ),
-                          ),
-                          Text(
-                            'JPEG or PNG',
-                            style: TextStyle(fontSize: 10, color: secondary),
-                          ),
-                        ],
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.cloud_upload_outlined,
+                  color: blue,
+                  size: 25,
+                ),
+                const SizedBox(width: 10),
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Tap to upload an image',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: dark,
                       ),
-                    ],
-                  )
+                    ),
+                    Text(
+                      'JPEG or PNG',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: secondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            )
                 : Stack(
-                    children: [
-                      Positioned.fill(
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(7),
-                          child: Image.memory(
-                            _selectedImageBytes!,
-                            fit: BoxFit.cover,
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        top: 4,
-                        right: 4,
-                        child: IconButton(
-                          onPressed: () {
-                            setState(() {
-                              _selectedImageBytes = null;
-                            });
-                          },
-                          icon: const Icon(Icons.close, color: Colors.white),
-                          style: IconButton.styleFrom(
-                            backgroundColor: Colors.black54,
-                          ),
-                        ),
-                      ),
-                    ],
+              children: [
+                Positioned.fill(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(7),
+                    child: Image.memory(
+                      _selectedImageBytes!,
+                      fit: BoxFit.cover,
+                    ),
                   ),
+                ),
+                Positioned(
+                  top: 4,
+                  right: 4,
+                  child: IconButton(
+                    onPressed: () {
+                      setState(() {
+                        _selectedImageBytes = null;
+                        _selectedImagePath = null;
+                      });
+                    },
+                    icon: const Icon(
+                      Icons.close,
+                      color: Colors.white,
+                    ),
+                    style: IconButton.styleFrom(
+                      backgroundColor: Colors.black54,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ],
@@ -358,7 +515,18 @@ class _ReportFoundScreenState extends State<ReportFoundScreen> {
 
     if (_dateFound == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please select the date found.')),
+        const SnackBar(
+          content: Text('Please select the date found.'),
+        ),
+      );
+      return;
+    }
+
+    if (_isLoadingCategories || _categoryError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Please wait until categories are loaded.'),
+        ),
       );
       return;
     }
@@ -371,22 +539,56 @@ class _ReportFoundScreenState extends State<ReportFoundScreen> {
       _isSubmitting = true;
     });
 
-    // UI demonstration only: no database is connected yet.
-    await Future.delayed(const Duration(milliseconds: 500));
+    try {
+      final saved = await _reportRepository.createReport(
+        title: _nameController.text.trim(),
+        type: 'FOUND',
+        category: _selectedCategory!,
+        location: _locationController.text.trim(),
+        date: _databaseDate(_dateFound!),
+        time: _timeFound?.format(context) ?? '',
+        description: _descriptionController.text.trim(),
+        ownerEmail: widget.userEmail,
+        imagePath: _selectedImagePath,
+      );
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    setState(() {
-      _isSubmitting = false;
-    });
+      if (saved) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Found item reported successfully.'),
+            backgroundColor: Colors.green,
+          ),
+        );
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Form validated! Database submission will be added later.',
+        Navigator.pop(context, true);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Unable to submit the report. Please check your account and category.',
+            ),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Error submitting report: $e'),
+          backgroundColor: Colors.red,
         ),
-      ),
-    );
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSubmitting = false;
+        });
+      }
+    }
   }
 
   @override
@@ -399,7 +601,10 @@ class _ReportFoundScreenState extends State<ReportFoundScreen> {
         foregroundColor: dark,
         title: const Text(
           'Report Found Item',
-          style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+          ),
         ),
       ),
       body: SafeArea(
@@ -419,38 +624,7 @@ class _ReportFoundScreenState extends State<ReportFoundScreen> {
                 ),
                 const SizedBox(height: 17),
 
-                _label('Category', required: true),
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedCategory,
-                  isExpanded: true,
-                  style: TextStyle(fontSize: 12, color: dark),
-                  decoration: _decoration(
-                    hint: 'Select a category',
-                    prefixIcon: Icon(
-                      Icons.category_outlined,
-                      size: 17,
-                      color: secondary,
-                    ),
-                  ),
-                  items: _categories.map((category) {
-                    return DropdownMenuItem<String>(
-                      value: category,
-                      child: Text(category),
-                    );
-                  }).toList(),
-                  onChanged: (value) {
-                    setState(() {
-                      _selectedCategory = value;
-                    });
-                  },
-                  validator: (value) {
-                    if (value == null) {
-                      return 'Please select a category.';
-                    }
-                    return null;
-                  },
-                ),
-
+                _buildCategoryField(),
                 const SizedBox(height: 17),
 
                 _textField(
@@ -460,7 +634,6 @@ class _ReportFoundScreenState extends State<ReportFoundScreen> {
                   errorMessage: 'Please enter a description.',
                   maxLines: 4,
                 ),
-
                 const SizedBox(height: 17),
 
                 _textField(
@@ -470,17 +643,17 @@ class _ReportFoundScreenState extends State<ReportFoundScreen> {
                   errorMessage: 'Please enter the location.',
                   icon: Icons.location_on_outlined,
                 ),
-
                 const SizedBox(height: 17),
 
                 _dateField(
                   label: 'Date found',
                   hint: 'Select date',
-                  value: _dateFound == null ? null : _formatDate(_dateFound!),
+                  value: _dateFound == null
+                      ? null
+                      : _formatDate(_dateFound!),
                   onTap: _pickDate,
                   required: true,
                 ),
-
                 const SizedBox(height: 17),
 
                 _dateField(
@@ -489,18 +662,20 @@ class _ReportFoundScreenState extends State<ReportFoundScreen> {
                   value: _timeFound?.format(context),
                   onTap: _pickTime,
                 ),
-
                 const SizedBox(height: 17),
 
                 _buildImagePicker(),
-
                 const SizedBox(height: 25),
 
                 SizedBox(
                   width: double.infinity,
                   height: 48,
                   child: ElevatedButton(
-                    onPressed: _isSubmitting ? null : _submitReport,
+                    onPressed: _isSubmitting ||
+                        _isLoadingCategories ||
+                        _categoryError != null
+                        ? null
+                        : _submitReport,
                     style: ElevatedButton.styleFrom(
                       backgroundColor: blue,
                       foregroundColor: Colors.white,
@@ -510,20 +685,20 @@ class _ReportFoundScreenState extends State<ReportFoundScreen> {
                     ),
                     child: _isSubmitting
                         ? const SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(
-                              color: Colors.white,
-                              strokeWidth: 2,
-                            ),
-                          )
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
                         : const Text(
-                            'Submit Report',
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
+                      'Submit Report',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
                 ),
               ],

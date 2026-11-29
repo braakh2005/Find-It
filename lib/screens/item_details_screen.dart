@@ -1,6 +1,10 @@
+
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
-import '../data/mock_data.dart';
+import '../models/report_model.dart';
+import '../repositories/report_repository.dart';
 
 class ItemDetailsScreen extends StatefulWidget {
   final String reportId;
@@ -17,13 +21,92 @@ class ItemDetailsScreen extends StatefulWidget {
 }
 
 class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
-  Map<String, dynamic>? get _report {
-    return MockData.getReportById(widget.reportId);
+  final ReportRepository _repository = ReportRepository();
+
+  ReportModel? _report;
+  List<String> _foundEmails = [];
+  List<String> _claimedEmails = [];
+  Map<String, String> _userNames = {};
+
+  bool _isLoading = true;
+  String? _error;
+  bool _isProcessing = false;
+
+  bool get _isOwner {
+    final report = _report;
+    if (report == null) return false;
+
+    return report.ownerEmail.trim().toLowerCase() ==
+        widget.currentUserEmail.trim().toLowerCase();
   }
 
-  void _refresh() {
-    if (mounted) {
-      setState(() {});
+  bool get _isLost => _report?.type.toUpperCase() == 'LOST';
+
+  bool get _isActive => _report?.reportStatus == 'Active';
+
+  bool get _itemHasBeenFound => _foundEmails.isNotEmpty;
+
+  bool get _alreadyClaimed {
+    final email = widget.currentUserEmail.trim().toLowerCase();
+
+    return _claimedEmails.any(
+          (claimedEmail) => claimedEmail.trim().toLowerCase() == email,
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDetails();
+  }
+
+  // تحميل التقرير وبيانات المطالبات من قاعدة البيانات.
+  Future<void> _loadDetails() async {
+    try {
+      final report =
+      await _repository.getReportFromDatabaseById(widget.reportId);
+
+      if (report == null) {
+        if (!mounted) return;
+
+        setState(() {
+          _report = null;
+          _isLoading = false;
+          _error = null;
+        });
+        return;
+      }
+
+      final foundEmails =
+      await _repository.getFoundByEmails(widget.reportId);
+
+      final claimedEmails =
+      await _repository.getClaimedEmails(widget.reportId);
+
+      final allEmails = {...foundEmails, ...claimedEmails};
+      final names = <String, String>{};
+
+      for (final email in allEmails) {
+        names[email] = await _repository.getUserNameByEmail(email);
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _report = report;
+        _foundEmails = foundEmails;
+        _claimedEmails = claimedEmails;
+        _userNames = names;
+        _isLoading = false;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _isLoading = false;
+        _error = 'Could not load item details. Please try again.';
+      });
     }
   }
 
@@ -32,122 +115,153 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
 
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+      ..showSnackBar(
+        SnackBar(content: Text(message)),
+      );
   }
 
-  bool get _isOwner {
-    final report = _report;
-    if (report == null) return false;
+  // تحديث البيانات بعد أي عملية.
+  Future<void> _refresh() async {
+    if (!mounted) return;
 
-    final ownerEmail = (report['ownerEmail'] ?? '')
-        .toString()
-        .trim()
-        .toLowerCase();
+    setState(() {
+      _isLoading = true;
+    });
 
-    return ownerEmail == widget.currentUserEmail.trim().toLowerCase();
+    await _loadDetails();
   }
 
-  // Get users who found the lost item.
-  List<String> _getFoundByEmails() {
-    final report = _report;
-    if (report == null) return [];
-
-    final value = report['foundByEmails'];
-
-    if (value is List) {
-      return value.map((email) => email.toString()).toList();
-    }
-
-    return [];
-  }
-
-  // Yousef or another user marks a LOST item as found.
-  void _onFoundLostItemPressed() {
-    final report = _report;
-
-    if (report == null) return;
+  // تسجيل أن المستخدم وجد العنصر المفقود.
+  Future<void> _onFoundLostItemPressed() async {
+    if (_report == null || _isProcessing) return;
 
     if (_isOwner) {
       _showMessage('You cannot find your own reported item.');
       return;
     }
 
-    if (report['type'] != 'LOST' || report['reportStatus'] != 'Active') {
+    if (!_isLost || !_isActive) {
       _showMessage('This item is not available.');
       return;
     }
 
-    final email = widget.currentUserEmail.trim().toLowerCase();
-
-    final foundEmails = _getFoundByEmails();
-
-    if (foundEmails.isNotEmpty) {
+    if (_itemHasBeenFound) {
       _showMessage('This item has already been found.');
       return;
     }
 
-    if (email.isEmpty) {
+    if (widget.currentUserEmail.trim().isEmpty) {
       _showMessage('Invalid user account.');
       return;
     }
 
-    foundEmails.add(email);
+    setState(() {
+      _isProcessing = true;
+    });
 
-    report['foundByEmails'] = foundEmails;
+    try {
+      final success = await _repository.markLostItemFound(
+        reportId: widget.reportId,
+        currentUserEmail: widget.currentUserEmail,
+      );
 
-    // Notify other screens that the report has changed.
-    MockData.reportsNotifier.value++;
+      if (!mounted) return;
 
-    _refresh();
-
-    final user = MockData.getUserByEmail(email);
-    final finderName = user?.name ?? 'Unknown User';
-
-    _showMessage('Thank you $finderName! The owner has been notified.');
+      if (success) {
+        await _refresh();
+        _showMessage('Thank you! The owner has been notified.');
+      } else {
+        _showMessage('Unable to update this report.');
+      }
+    } catch (e) {
+      _showMessage('Something went wrong. Please try again.');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+        });
+      }
+    }
   }
 
-  // Owner marks the lost item as returned.
-  void _onReturnedPressed() {
-    final success = MockData.markLostItemReturned(
-      reportId: widget.reportId,
-      currentUserEmail: widget.currentUserEmail,
-    );
+  // صاحب البلاغ يحدد أن العنصر عاد إليه.
+  Future<void> _onReturnedPressed() async {
+    if (_isProcessing) return;
 
-    _refresh();
+    setState(() {
+      _isProcessing = true;
+    });
 
-    _showMessage(
-      success
-          ? 'Great! Your item has been marked as returned.'
-          : 'Unable to update this report.',
-    );
+    try {
+      final success = await _repository.markLostItemReturned(
+        reportId: widget.reportId,
+        currentUserEmail: widget.currentUserEmail,
+      );
+
+      if (!mounted) return;
+
+      if (success) {
+        await _refresh();
+        _showMessage('Great! Your item has been marked as returned.');
+      } else {
+        _showMessage('Unable to update this report.');
+      }
+    } catch (e) {
+      _showMessage('Something went wrong. Please try again.');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+        });
+      }
+    }
   }
 
-  // Claim an existing item listed as FOUND.
-  void _onFoundItemPressed() {
-    final success = MockData.claimFoundItem(
-      reportId: widget.reportId,
-      currentUserEmail: widget.currentUserEmail,
-    );
+  // المطالبة بعنصر موجود.
+  Future<void> _onFoundItemPressed() async {
+    if (_isProcessing) return;
 
-    _refresh();
+    setState(() {
+      _isProcessing = true;
+    });
 
-    _showMessage(
-      success
-          ? 'Thank you! The report owner can see that you claimed this item.'
-          : 'You cannot perform this action on this report.',
-    );
+    try {
+      final success = await _repository.claimFoundItem(
+        reportId: widget.reportId,
+        currentUserEmail: widget.currentUserEmail,
+      );
+
+      if (!mounted) return;
+
+      if (success) {
+        await _refresh();
+        _showMessage(
+          'Thank you! The report owner can see that you claimed this item.',
+        );
+      } else {
+        _showMessage('You cannot perform this action on this report.');
+      }
+    } catch (e) {
+      _showMessage('Something went wrong. Please try again.');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+        });
+      }
+    }
   }
 
-  // The owner of a FOUND report hands the item to a claimant.
+  // صاحب العنصر يختار الشخص الذي سيسلمه إليه.
   Future<void> _onHandOverPressed() async {
-    final claimedEmails = MockData.getClaimedEmails(widget.reportId);
+    if (_isProcessing) return;
 
-    if (claimedEmails.isEmpty) {
+    if (_claimedEmails.isEmpty) {
       _showMessage('No users have claimed this item yet.');
       return;
     }
 
-    String selectedEmail = claimedEmails.first;
+    String selectedEmail = _claimedEmails.first;
 
     final recipientEmail = await showDialog<String>(
       context: context,
@@ -163,10 +277,15 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                   labelText: 'Select recipient',
                   border: OutlineInputBorder(),
                 ),
-                items: claimedEmails.map((email) {
+                items: _claimedEmails.map((email) {
+                  final name = _userNames[email] ?? email;
+
                   return DropdownMenuItem<String>(
                     value: email,
-                    child: Text(email, overflow: TextOverflow.ellipsis),
+                    child: Text(
+                      name,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   );
                 }).toList(),
                 onChanged: (value) {
@@ -197,25 +316,81 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
 
     if (recipientEmail == null || !mounted) return;
 
-    final success = MockData.markFoundItemHandedOver(
-      reportId: widget.reportId,
-      currentUserEmail: widget.currentUserEmail,
-      recipientEmail: recipientEmail,
-    );
+    setState(() {
+      _isProcessing = true;
+    });
 
-    _refresh();
+    try {
+      final success = await _repository.markFoundItemHandedOver(
+        reportId: widget.reportId,
+        currentUserEmail: widget.currentUserEmail,
+        recipientEmail: recipientEmail,
+      );
 
-    _showMessage(
-      success
-          ? 'The item has been marked as handed over.'
-          : 'Unable to hand over this item.',
+      if (!mounted) return;
+
+      if (success) {
+        await _refresh();
+        _showMessage('The item has been marked as handed over.');
+      } else {
+        _showMessage('Unable to hand over this item.');
+      }
+    } catch (e) {
+      _showMessage('Something went wrong. Please try again.');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+        });
+      }
+    }
+  }
+
+  // عرض صورة البلاغ داخل صفحة التفاصيل فقط.
+  Widget _buildReportImage(ReportModel report) {
+    final imagePath = report.imagePath;
+
+    // إذا لم يوجد مسار للصورة، نعرض الرمز التعبيري.
+    if (imagePath == null || imagePath.trim().isEmpty) {
+      return _buildEmojiFallback(report.emoji);
+    }
+
+    final imageFile = File(imagePath);
+
+    // التأكد من وجود الصورة على الجهاز.
+    if (!imageFile.existsSync()) {
+      return _buildEmojiFallback(report.emoji);
+    }
+
+    return Image.file(
+      imageFile,
+      width: double.infinity,
+      height: 220,
+      fit: BoxFit.cover,
+      errorBuilder: (context, error, stackTrace) {
+        return _buildEmojiFallback(report.emoji);
+      },
     );
   }
 
-  Widget _buildFoundBySection(List<String> foundEmails) {
-    final finderNames = foundEmails.map((email) {
-      final user = MockData.getUserByEmail(email);
-      return user?.name ?? email;
+  // الصورة البديلة عند عدم توفر صورة البلاغ.
+  Widget _buildEmojiFallback(String emoji) {
+    return Container(
+      width: double.infinity,
+      height: 220,
+      alignment: Alignment.center,
+      color: Colors.white,
+      child: Text(
+        emoji.isEmpty ? '📦' : emoji,
+        style: const TextStyle(fontSize: 90),
+      ),
+    );
+  }
+
+  // عرض الأشخاص الذين وجدوا العنصر المفقود.
+  Widget _buildFoundBySection() {
+    final finderNames = _foundEmails.map((email) {
+      return _userNames[email] ?? email;
     }).toList();
 
     return Container(
@@ -224,14 +399,19 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
       decoration: BoxDecoration(
         color: const Color(0xFFE5F7ED),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFB7E7CA)),
+        border: Border.all(
+          color: const Color(0xFFB7E7CA),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Row(
             children: [
-              Icon(Icons.check_circle, color: Color(0xFF16856B)),
+              Icon(
+                Icons.check_circle,
+                color: Color(0xFF16856B),
+              ),
               SizedBox(width: 8),
               Text(
                 'Item Found!',
@@ -244,13 +424,15 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
             ],
           ),
           const SizedBox(height: 12),
-
           ...finderNames.map((name) {
             return Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: Row(
                 children: [
-                  const Icon(Icons.person_outline, color: Color(0xFF16856B)),
+                  const Icon(
+                    Icons.person_outline,
+                    color: Color(0xFF16856B),
+                  ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
@@ -265,12 +447,15 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
               ),
             );
           }),
-
           const SizedBox(height: 8),
           const Text(
             'The owner can now contact the finder to arrange '
-            'the return of the item.',
-            style: TextStyle(fontSize: 13, color: Colors.black87, height: 1.5),
+                'the return of the item.',
+            style: TextStyle(
+              fontSize: 13,
+              color: Colors.black87,
+              height: 1.5,
+            ),
           ),
         ],
       ),
@@ -279,71 +464,117 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (_isLoading) {
+      return Scaffold(
+        backgroundColor: const Color(0xFFF7F8FA),
+        appBar: AppBar(
+          title: const Text('Item Details'),
+        ),
+        body: const Center(
+          child: CircularProgressIndicator(
+            color: Color(0xFF3156A3),
+          ),
+        ),
+      );
+    }
+
+    if (_error != null) {
+      return Scaffold(
+        appBar: AppBar(
+          title: const Text('Item Details'),
+        ),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.error_outline,
+                  size: 48,
+                  color: Colors.redAccent,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 12),
+                ElevatedButton.icon(
+                  onPressed: _refresh,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     final report = _report;
 
     if (report == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Item Details')),
-        body: const Center(child: Text('This report could not be found.')),
+        appBar: AppBar(
+          title: const Text('Item Details'),
+        ),
+        body: const Center(
+          child: Text('This report could not be found.'),
+        ),
       );
     }
 
-    final title = (report['title'] ?? 'Untitled item').toString();
+    final title = report.title.isEmpty
+        ? 'Untitled item'
+        : report.title;
 
-    final description = (report['description'] ?? 'No description provided.')
-        .toString();
+    final description = report.description.isEmpty
+        ? 'No description provided.'
+        : report.description;
 
-    final category = (report['category'] ?? 'Other').toString();
+    final category = report.category.isEmpty
+        ? 'Other'
+        : report.category;
 
-    final location = (report['location'] ?? 'Unknown location').toString();
+    final location = report.location.isEmpty
+        ? 'Unknown location'
+        : report.location;
 
-    final date = (report['date'] ?? 'Not specified').toString();
+    final date = report.date.isEmpty
+        ? 'Not specified'
+        : report.date;
 
-    final time = (report['time'] ?? 'Not specified').toString();
+    final time = report.time.isEmpty
+        ? 'Not specified'
+        : report.time;
 
-    final type = (report['type'] ?? 'LOST').toString().toUpperCase();
+    final type = report.type.toUpperCase();
+    final status = report.reportStatus;
 
-    final status = (report['reportStatus'] ?? 'Active').toString();
+    final reportedBy = report.reportedBy.isEmpty
+        ? 'Unknown'
+        : report.reportedBy;
 
-    final reportedBy = (report['reportedBy'] ?? 'Unknown').toString();
-
-    final emoji = (report['emoji'] ?? '📦').toString();
-
-    final isLost = type == 'LOST';
-    final isActive = status == 'Active';
-
-    final foundEmails = _getFoundByEmails();
-    final itemHasBeenFound = foundEmails.isNotEmpty;
-
-    final claimedEmails = MockData.getClaimedEmails(widget.reportId);
-
-    final alreadyClaimed = claimedEmails.any(
-      (email) =>
-          email.trim().toLowerCase() ==
-          widget.currentUserEmail.trim().toLowerCase(),
-    );
+    final emoji = report.emoji.isEmpty
+        ? '📦'
+        : report.emoji;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF7F8FA),
-
       appBar: AppBar(
         title: const Text('Item Details'),
         backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF172B4D),
         elevation: 0,
       ),
-
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          Container(
-            height: 190,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Text(emoji, style: const TextStyle(fontSize: 90)),
+          // عرض صورة البلاغ هنا فقط.
+          ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: _buildReportImage(report),
           ),
 
           const SizedBox(height: 20),
@@ -361,9 +592,13 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
                 ),
               ),
               _tag(
-                isLost ? 'LOST' : 'FOUND',
-                isLost ? const Color(0xFFFFE8E5) : const Color(0xFFDDF6E9),
-                isLost ? const Color(0xFFB93828) : const Color(0xFF137A4B),
+                type,
+                _isLost
+                    ? const Color(0xFFFFE8E5)
+                    : const Color(0xFFDDF6E9),
+                _isLost
+                    ? const Color(0xFFB93828)
+                    : const Color(0xFF137A4B),
               ),
             ],
           ),
@@ -374,14 +609,18 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
             children: [
               const Text(
                 'Status: ',
-                style: TextStyle(fontWeight: FontWeight.w600),
+                style: TextStyle(
+                  fontWeight: FontWeight.w600,
+                ),
               ),
               _tag(
                 status,
                 status == 'Active'
                     ? const Color(0xFFE1E9FF)
                     : const Color(0xFFE8E8E8),
-                status == 'Active' ? const Color(0xFF3156A3) : Colors.black54,
+                status == 'Active'
+                    ? const Color(0xFF3156A3)
+                    : Colors.black54,
               ),
             ],
           ),
@@ -406,7 +645,11 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
             value: date,
           ),
 
-          _infoCard(icon: Icons.access_time, label: 'Time', value: time),
+          _infoCard(
+            icon: Icons.access_time,
+            label: 'Time',
+            value: time,
+          ),
 
           _infoCard(
             icon: Icons.person_outline,
@@ -435,23 +678,28 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
             ),
             child: Text(
               description,
-              style: const TextStyle(fontSize: 15, height: 1.5),
+              style: const TextStyle(
+                fontSize: 15,
+                height: 1.5,
+              ),
             ),
           ),
 
           const SizedBox(height: 16),
 
-          // Show the name of the person who found the lost item.
-          if (isLost && itemHasBeenFound) _buildFoundBySection(foundEmails),
+          if (_isLost && _itemHasBeenFound)
+            _buildFoundBySection(),
 
           const SizedBox(height: 20),
 
-          // Finder action for LOST reports.
-          if (!_isOwner && isLost && isActive && !itemHasBeenFound)
+          // المستخدم الآخر يستطيع الإبلاغ عن العثور على العنصر.
+          if (!_isOwner && _isLost && _isActive && !_itemHasBeenFound)
             SizedBox(
               height: 52,
               child: ElevatedButton.icon(
-                onPressed: _onFoundLostItemPressed,
+                onPressed: _isProcessing
+                    ? null
+                    : _onFoundLostItemPressed,
                 icon: const Icon(Icons.check_circle_outline),
                 label: const Text('I Found This Item'),
                 style: ElevatedButton.styleFrom(
@@ -461,12 +709,14 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
               ),
             ),
 
-          // Owner can mark the item as returned.
-          if (_isOwner && isLost && isActive)
+          // صاحب البلاغ يستطيع تحديد أن العنصر عاد إليه.
+          if (_isOwner && _isLost && _isActive)
             SizedBox(
               height: 52,
               child: ElevatedButton.icon(
-                onPressed: _onReturnedPressed,
+                onPressed: _isProcessing
+                    ? null
+                    : _onReturnedPressed,
                 icon: const Icon(Icons.check_circle_outline),
                 label: const Text('Mark as Returned'),
                 style: ElevatedButton.styleFrom(
@@ -476,12 +726,14 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
               ),
             ),
 
-          // Claim action for FOUND reports.
-          if (!_isOwner && !isLost && isActive && !alreadyClaimed)
+          // المستخدم يستطيع المطالبة بعنصر موجود.
+          if (!_isOwner && !_isLost && _isActive && !_alreadyClaimed)
             SizedBox(
               height: 52,
               child: ElevatedButton.icon(
-                onPressed: _onFoundItemPressed,
+                onPressed: _isProcessing
+                    ? null
+                    : _onFoundItemPressed,
                 icon: const Icon(Icons.front_hand_outlined),
                 label: const Text('Claim This Item'),
                 style: ElevatedButton.styleFrom(
@@ -491,7 +743,7 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
               ),
             ),
 
-          if (!_isOwner && !isLost && isActive && alreadyClaimed)
+          if (!_isOwner && !_isLost && _isActive && _alreadyClaimed)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 8),
               child: Text(
@@ -501,12 +753,14 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
               ),
             ),
 
-          // Owner action for FOUND reports.
-          if (_isOwner && !isLost && isActive)
+          // صاحب البلاغ يستطيع تسليم العنصر لأحد المطالبين به.
+          if (_isOwner && !_isLost && _isActive)
             SizedBox(
               height: 52,
               child: ElevatedButton.icon(
-                onPressed: _onHandOverPressed,
+                onPressed: _isProcessing
+                    ? null
+                    : _onHandOverPressed,
                 icon: const Icon(Icons.handshake_outlined),
                 label: const Text('Hand Over Item'),
                 style: ElevatedButton.styleFrom(
@@ -516,13 +770,23 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
               ),
             ),
 
-          if (!isActive)
+          if (!_isActive)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
               child: Text(
                 'This report is no longer active.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Colors.black54),
+              ),
+            ),
+
+          if (_isProcessing)
+            const Padding(
+              padding: EdgeInsets.only(top: 16),
+              child: Center(
+                child: CircularProgressIndicator(
+                  color: Color(0xFF3156A3),
+                ),
               ),
             ),
 
@@ -546,7 +810,10 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
       ),
       child: Row(
         children: [
-          Icon(icon, color: const Color(0xFF3156A3)),
+          Icon(
+            icon,
+            color: const Color(0xFF3156A3),
+          ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -554,7 +821,10 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
               children: [
                 Text(
                   label,
-                  style: const TextStyle(color: Colors.black54, fontSize: 12),
+                  style: const TextStyle(
+                    color: Colors.black54,
+                    fontSize: 12,
+                  ),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -572,9 +842,16 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
     );
   }
 
-  Widget _tag(String label, Color background, Color foreground) {
+  Widget _tag(
+      String label,
+      Color background,
+      Color foreground,
+      ) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(
+        horizontal: 10,
+        vertical: 6,
+      ),
       decoration: BoxDecoration(
         color: background,
         borderRadius: BorderRadius.circular(7),

@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 
 import '../controllers/auth_controller.dart';
@@ -39,7 +40,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
     super.dispose();
   }
 
-  // Full Name validation
+  // --------------------------------------------------
+  // FULL NAME VALIDATION
+  // --------------------------------------------------
+
   String? _validateName(String? value) {
     if (value == null || value.trim().isEmpty) {
       return 'Please enter your full name';
@@ -52,7 +56,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
     return null;
   }
 
-  // University Email validation
+  // --------------------------------------------------
+  // UNIVERSITY EMAIL VALIDATION
+  // --------------------------------------------------
+
   String? _validateEmail(String? value) {
     if (value == null || value.trim().isEmpty) {
       return 'Please enter your university email';
@@ -66,7 +73,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
     return null;
   }
 
-  // Password validation
+  // --------------------------------------------------
+  // PASSWORD VALIDATION
+  // --------------------------------------------------
+
   String? _validatePassword(String? value) {
     if (value == null || value.isEmpty) {
       return 'Please enter your password';
@@ -79,80 +89,118 @@ class _RegisterScreenState extends State<RegisterScreen> {
     return null;
   }
 
-  // Register account
+  // --------------------------------------------------
+  // REGISTER - MYSQL DATABASE
+  // --------------------------------------------------
+
   Future<void> _register() async {
     FocusScope.of(context).unfocus();
 
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate()) {
+      return;
+    }
 
     setState(() {
       _isLoading = true;
       _message = '';
     });
 
-    final UserModel? created = _authController.register(
-      name: _nameController.text.trim(),
-      email: _emailController.text.trim().toLowerCase(),
-      password: _passwordController.text,
-    );
+    try {
+      final UserModel? created = await _authController.register(
+        name: _nameController.text.trim(),
+        email: _emailController.text.trim().toLowerCase(),
+        password: _passwordController.text,
+      );
 
-    if (!mounted) return;
+      if (!mounted) return;
 
-    setState(() {
-      _isLoading = false;
-    });
+      if (created == null) {
+        setState(() {
+          _message =
+          'Account could not be created. This email may already exist.';
+        });
 
-    if (created == null) {
+        return;
+      }
+
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(
+          builder: (_) => const LoginScreen(
+            successMessage:
+            'Account created successfully. You can log in now.',
+          ),
+        ),
+            (route) => false,
+      );
+    } catch (e) {
+      if (!mounted) return;
+
       setState(() {
         _message =
-            'Account could not be created. This email may already exist.';
+        'Registration failed. Please check your database connection.';
       });
-      return;
-    }
 
-    Navigator.of(context).pushAndRemoveUntil(
-      MaterialPageRoute(
-        builder: (_) => const LoginScreen(
-          successMessage: 'Account created successfully. You can log in now.',
-        ),
-      ),
-      (route) => false,
-    );
+      debugPrint('Registration Error: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
   }
 
-  // Back to Login
+  // --------------------------------------------------
+  // BACK TO LOGIN
+  // --------------------------------------------------
+
   void _backToLogin() {
     if (_isLoading) return;
 
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     } else {
-      Navigator.of(
-        context,
-      ).pushReplacement(MaterialPageRoute(builder: (_) => const LoginScreen()));
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => const LoginScreen(),
+        ),
+      );
     }
   }
 
-  // TextField decoration with icons
+  // --------------------------------------------------
+  // TEXT FIELD DECORATION
+  // --------------------------------------------------
+
   InputDecoration _decoration(
-    String hint, {
-    IconData? icon,
-    Widget? suffixIcon,
-  }) {
+      String hint, {
+        IconData? icon,
+        Widget? suffixIcon,
+      }) {
     return InputDecoration(
       hintText: hint,
-      hintStyle: const TextStyle(fontSize: 12, color: grey),
+      hintStyle: const TextStyle(
+        fontSize: 12,
+        color: grey,
+      ),
 
-      // Left icon
-      prefixIcon: icon == null ? null : Icon(icon, color: grey, size: 19),
+      prefixIcon: icon == null
+          ? null
+          : Icon(
+        icon,
+        color: grey,
+        size: 19,
+      ),
 
-      // Right icon
       suffixIcon: suffixIcon,
 
       filled: true,
       fillColor: Colors.white,
 
-      contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 13),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: 13,
+        vertical: 13,
+      ),
 
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(11),
@@ -166,7 +214,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(11),
-        borderSide: const BorderSide(color: blue, width: 1.3),
+        borderSide: const BorderSide(
+          color: blue,
+          width: 1.3,
+        ),
       ),
 
       errorBorder: OutlineInputBorder(
@@ -176,14 +227,20 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
       focusedErrorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(11),
-        borderSide: const BorderSide(color: Colors.red, width: 1.3),
+        borderSide: const BorderSide(
+          color: Colors.red,
+          width: 1.3,
+        ),
       ),
 
       errorStyle: const TextStyle(fontSize: 10),
     );
   }
 
-  // Field labels
+  // --------------------------------------------------
+  // FIELD LABELS
+  // --------------------------------------------------
+
   Widget _label(String text) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
@@ -198,7 +255,10 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
-  // FindIt logo
+  // --------------------------------------------------
+  // FINDIT LOGO
+  // --------------------------------------------------
+
   Widget _buildLogo() {
     return Row(
       children: [
@@ -243,18 +303,22 @@ class _RegisterScreenState extends State<RegisterScreen> {
     );
   }
 
+  // --------------------------------------------------
+  // BUILD
+  // --------------------------------------------------
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: background,
-
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 20),
-
+          padding: const EdgeInsets.symmetric(
+            horizontal: 17,
+            vertical: 20,
+          ),
           child: Form(
             key: _formKey,
-
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -309,7 +373,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   keyboardType: TextInputType.name,
                   textCapitalization: TextCapitalization.words,
                   textInputAction: TextInputAction.next,
-
                   decoration: _decoration(
                     'Your full name',
                     icon: Icons.person_outline,
@@ -327,7 +390,6 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   keyboardType: TextInputType.emailAddress,
                   textInputAction: TextInputAction.next,
                   autocorrect: false,
-
                   decoration: _decoration(
                     'name@students.riphah.edu.pk',
                     icon: Icons.email_outlined,
@@ -345,18 +407,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
                   obscureText: !_showPassword,
                   textInputAction: TextInputAction.done,
                   onFieldSubmitted: (_) => _register(),
-
                   decoration: _decoration(
                     'Enter and confirm password',
                     icon: Icons.lock_outline,
-
                     suffixIcon: IconButton(
                       onPressed: () {
                         setState(() {
                           _showPassword = !_showPassword;
                         });
                       },
-
                       icon: Icon(
                         _showPassword
                             ? Icons.visibility_off_outlined
@@ -371,10 +430,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 // Error message
                 if (_message.isNotEmpty) ...[
                   const SizedBox(height: 12),
-
                   Text(
                     _message,
-                    style: const TextStyle(fontSize: 11, color: Colors.red),
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Colors.red,
+                    ),
                   ),
                 ],
 
@@ -384,42 +445,38 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 SizedBox(
                   width: double.infinity,
                   height: 44,
-
                   child: ElevatedButton(
                     onPressed: _isLoading ? null : _register,
-
                     style: ElevatedButton.styleFrom(
                       backgroundColor: blue,
                       foregroundColor: Colors.white,
                       elevation: 0,
-
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(11),
                       ),
                     ),
-
                     child: _isLoading
                         ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                              color: Colors.white,
-                              strokeWidth: 2,
-                            ),
-                          )
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
                         : const Align(
-                            alignment: Alignment.centerLeft,
-                            child: Padding(
-                              padding: EdgeInsets.only(left: 2),
-                              child: Text(
-                                'Create account',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: EdgeInsets.only(left: 2),
+                        child: Text(
+                          'Create account',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
                           ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ],
