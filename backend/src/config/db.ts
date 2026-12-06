@@ -4,7 +4,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 
 const caCertificate = readFileSync(
-  path.resolve(process.cwd(), 'certs', 'ca.pem'),
+  path.resolve(__dirname, '../../certs/ca.pem'),
   'utf8'
 );
 
