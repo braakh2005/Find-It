@@ -1,7 +1,7 @@
 
 import 'package:flutter/material.dart';
 
-import '../db/database_service.dart';
+import '../services/api_service.dart';
 import 'admin_reports_screen.dart';
 import 'admin_users_screen.dart';
 import 'admin_claims_screen.dart';
@@ -44,10 +44,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
     _loadStatistics();
   }
 
-  int _toInt(dynamic value) {
-    return int.tryParse(value?.toString() ?? '') ?? 0;
-  }
-
   Future<void> _loadStatistics() async {
     if (!mounted) return;
 
@@ -56,77 +52,76 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
       _errorMessage = null;
     });
 
-    dynamic conn;
-
     try {
-      conn = await DatabaseService.getConnection();
+      final email = Uri.encodeComponent(
+        widget.adminEmail.trim(),
+      );
 
-      final safeEmail = widget.adminEmail
-          .trim()
-          .toLowerCase()
-          .replaceAll("'", "''");
+      // Get all admin reports from API
+      final reportsResponse = await ApiService.get(
+        '/reports/admin/reports?adminEmail=$email',
+      );
 
-      // التحقق من أن الحساب الحالي أدمن ونشط.
-      final adminResult = await conn.execute('''
-        SELECT id
-        FROM users
-        WHERE LOWER(email) = '$safeEmail'
-          AND role = 'admin'
-          AND is_active = 1
-        LIMIT 1
-      ''');
-
-      if (adminResult.rows.isEmpty) {
-        throw StateError(
-          'Admin account was not found or is inactive.',
+      if (reportsResponse['success'] != true) {
+        throw Exception(
+          reportsResponse['message'] ??
+              'Could not load reports',
         );
       }
 
-      // جلب إحصائيات التقارير من قاعدة البيانات.
-      final reportsResult = await conn.execute('''
-        SELECT
-          COUNT(*) AS total_reports,
+      final reports = List<Map<String, dynamic>>.from(
+        reportsResponse['reports'] ?? [],
+      );
 
-          COALESCE(
-            SUM(CASE WHEN type = 'LOST' THEN 1 ELSE 0 END),
-            0
-          ) AS lost_count,
+      // Get students from API
+      final studentsResponse = await ApiService.get(
+        '/reports/admin/students?adminEmail=$email',
+      );
 
-          COALESCE(
-            SUM(CASE WHEN type = 'FOUND' THEN 1 ELSE 0 END),
-            0
-          ) AS found_count,
+      if (studentsResponse['success'] != true) {
+        throw Exception(
+          studentsResponse['message'] ??
+              'Could not load students',
+        );
+      }
 
-          COALESCE(
-            SUM(CASE WHEN status = 'Active' THEN 1 ELSE 0 END),
-            0
-          ) AS active_count,
+      final students = List<Map<String, dynamic>>.from(
+        studentsResponse['data'] ??
+            studentsResponse['students'] ??
+            [],
+      );
 
-          COALESCE(
-            SUM(CASE WHEN status = 'Hidden' THEN 1 ELSE 0 END),
-            0
-          ) AS hidden_count
+      // Count reports by type
+      int countByType(String type) {
+        return reports.where((report) {
+          return (report['type'] ?? '')
+              .toString()
+              .toUpperCase() ==
+              type;
+        }).length;
+      }
 
-        FROM reports
-      ''');
+      // Count reports by status
+      int countByStatus(String status) {
+        return reports.where((report) {
+          final reportStatus =
+          (report['reportStatus'] ??
+              report['status'] ??
+              '')
+              .toString()
+              .toLowerCase();
 
-      // جلب عدد الطلاب.
-      final studentsResult = await conn.execute('''
-        SELECT COUNT(*) AS students_count
-        FROM users
-        WHERE role = 'student'
-      ''');
-
-      final reportData = reportsResult.rows.first.assoc();
-      final studentData = studentsResult.rows.first.assoc();
+          return reportStatus == status.toLowerCase();
+        }).length;
+      }
 
       final loadedStatistics = <String, int>{
-        'totalReports': _toInt(reportData['total_reports']),
-        'students': _toInt(studentData['students_count']),
-        'lost': _toInt(reportData['lost_count']),
-        'found': _toInt(reportData['found_count']),
-        'active': _toInt(reportData['active_count']),
-        'hidden': _toInt(reportData['hidden_count']),
+        'totalReports': reports.length,
+        'students': students.length,
+        'lost': countByType('LOST'),
+        'found': countByType('FOUND'),
+        'active': countByStatus('Active'),
+        'hidden': countByStatus('Hidden'),
       };
 
       if (!mounted) return;
@@ -142,10 +137,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
         _errorMessage = e.toString();
         _isLoading = false;
       });
-    } finally {
-      if (conn != null) {
-        await conn.close();
-      }
     }
   }
 
@@ -186,7 +177,6 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: background,
-
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
@@ -440,7 +430,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
             _managementTile(
               icon: Icons.assignment_outlined,
               title: 'Manage Claims',
-              subtitle: 'Review, approve or reject student claims',
+              subtitle:
+              'Review, approve or reject student claims',
               onTap: () {
                 Navigator.push(
                   context,

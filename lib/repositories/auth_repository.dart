@@ -1,148 +1,74 @@
+
 import 'package:flutter/foundation.dart';
-import 'package:mysql_client/mysql_client.dart';
-import '../db/database_service.dart';
+
 import '../models/user_model.dart';
+import '../services/api_service.dart';
 
 class AuthRepository {
-  // تسجيل الدخول باستخدام بيانات قاعدة البيانات
+  // LOGIN
   Future<UserModel?> login(String email, String password) async {
-    MySQLConnection? conn;
-
     try {
-      conn = await DatabaseService.getConnection();
-
-      final result = await conn.execute(
-        '''
-        SELECT *
-        FROM users
-        WHERE email = :email
-        LIMIT 1
-        ''',
-        {'email': email.trim()},
+      final response = await ApiService.post(
+        '/auth/login',
+        {
+          'email': email.trim().toLowerCase(),
+          'password': password,
+        },
       );
 
-      if (result.rows.isEmpty) {
+      if (response['success'] != true) {
         return null;
       }
 
-      final userData = Map<String, dynamic>.from(
-        result.rows.first.assoc(),
-      );
+      final userData = response['user'];
 
-      final user = UserModel.fromMap(userData);
-
-      // التحقق من كلمة المرور وحالة الحساب
-      if (user.password != password || !user.isActive) {
+      if (userData == null || userData is! Map<String, dynamic>) {
         return null;
       }
 
-      return user;
+      return UserModel.fromMap(userData);
     } catch (e) {
-      debugPrint('Login Error: $e');
+      debugPrint('Login API Error: $e');
       return null;
-    } finally {
-      await conn?.close();
     }
   }
 
-  // إنشاء حساب جديد في قاعدة البيانات
+  // REGISTER
   Future<UserModel?> register({
     required String name,
     required String email,
     required String password,
   }) async {
-    MySQLConnection? conn;
-
     try {
-      conn = await DatabaseService.getConnection();
-
-      // التأكد من عدم وجود البريد الإلكتروني مسبقًا
-      final existingUser = await conn.execute(
-        '''
-        SELECT id
-        FROM users
-        WHERE email = :email
-        LIMIT 1
-        ''',
-        {'email': email.trim()},
-      );
-
-      if (existingUser.rows.isNotEmpty) {
-        return null;
-      }
-
-      // إضافة المستخدم الجديد
-      await conn.execute(
-        '''
-        INSERT INTO users (name, email, password, role, is_active)
-        VALUES (:name, :email, :password, 'student', 1)
-        ''',
+      final response = await ApiService.post(
+        '/auth/register',
         {
           'name': name.trim(),
-          'email': email.trim(),
+          'email': email.trim().toLowerCase(),
           'password': password,
         },
       );
 
-      // إرجاع بيانات المستخدم بعد التسجيل
-      final result = await conn.execute(
-        '''
-        SELECT *
-        FROM users
-        WHERE email = :email
-        LIMIT 1
-        ''',
-        {'email': email.trim()},
-      );
-
-      if (result.rows.isEmpty) {
+      if (response['success'] != true) {
         return null;
       }
 
-      final userData = Map<String, dynamic>.from(
-        result.rows.first.assoc(),
-      );
+      final userData = response['user'];
+
+      if (userData == null || userData is! Map<String, dynamic>) {
+        return null;
+      }
 
       return UserModel.fromMap(userData);
     } catch (e) {
-      debugPrint('Register Error: $e');
+      debugPrint('Register API Error: $e');
       return null;
-    } finally {
-      await conn?.close();
     }
   }
 
-  // البحث عن مستخدم باستخدام البريد الإلكتروني
+  // GET USER
+  // This endpoint will be added to the backend later.
   Future<UserModel?> getUserByEmail(String email) async {
-    MySQLConnection? conn;
-
-    try {
-      conn = await DatabaseService.getConnection();
-
-      final result = await conn.execute(
-        '''
-        SELECT *
-        FROM users
-        WHERE email = :email
-        LIMIT 1
-        ''',
-        {'email': email.trim()},
-      );
-
-      if (result.rows.isEmpty) {
-        return null;
-      }
-
-      final userData = Map<String, dynamic>.from(
-        result.rows.first.assoc(),
-      );
-
-      return UserModel.fromMap(userData);
-    } catch (e) {
-      debugPrint('Get User Error: $e');
-      return null;
-    } finally {
-      await conn?.close();
-    }
+    return null;
   }
 }

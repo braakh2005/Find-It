@@ -1,30 +1,32 @@
-import '../db/database_service.dart';
-import '../models/category_model.dart';
 
-/// Handles category data access using the MySQL database.
+import '../models/category_model.dart';
+import '../services/api_service.dart';
+
 class CategoryRepository {
   Future<List<CategoryModel>> getActiveCategories() async {
-    final conn = await DatabaseService.getConnection();
-
     try {
-      final result = await conn.execute(
-        '''
-        SELECT id, name, emoji, is_active
-        FROM categories
-        WHERE is_active = 1
-        ORDER BY id ASC
-        ''',
-      );
+      final response = await ApiService.get('/categories');
 
-      return result.rows.map((row) {
-        final category = row.assoc();
+      if (response['success'] != true) {
+        throw Exception(
+          response['message'] ?? 'Failed to load categories',
+        );
+      }
 
+      final categoriesData = response['categories'];
+
+      if (categoriesData is! List) {
+        throw Exception('Invalid categories response');
+      }
+
+      return categoriesData.map((category) {
         return CategoryModel.fromMap(
           Map<String, dynamic>.from(category),
         );
       }).toList();
-    } finally {
-      await conn.close();
+
+    } catch (e) {
+      throw Exception('Could not load categories: $e');
     }
   }
 }

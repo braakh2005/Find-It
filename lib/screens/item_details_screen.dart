@@ -556,9 +556,7 @@ class _ItemDetailsScreenState extends State<ItemDetailsScreen> {
         ? 'Unknown'
         : report.reportedBy;
 
-    final emoji = report.emoji.isEmpty
-        ? '📦'
-        : report.emoji;
+
 
     return Scaffold(
       backgroundColor: const Color(0xFFF7F8FA),

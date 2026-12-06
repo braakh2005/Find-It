@@ -52,7 +52,9 @@ class UserModel {
       role: map['role']?.toString() == 'admin'
           ? UserRole.admin
           : UserRole.student,
-      isActive: map['is_active'].toString() == '1' ||
+      isActive: map['is_active'] == null
+          ? true
+          : map['is_active'].toString() == '1' ||
           map['is_active'].toString().toLowerCase() == 'true',
     );
   }

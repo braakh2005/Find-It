@@ -1,10 +1,15 @@
+
 import 'package:flutter/material.dart';
+
+import '../services/api_service.dart';
+import 'reset_password_screen.dart';
 
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
 
   @override
-  State<ForgotPasswordScreen> createState() => _ForgotPasswordScreenState();
+  State<ForgotPasswordScreen> createState() =>
+      _ForgotPasswordScreenState();
 }
 
 class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
@@ -18,7 +23,6 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   static const Color border = Color(0xFFE2E6ED);
 
   bool _isLoading = false;
-  bool _emailSubmitted = false;
 
   @override
   void dispose() {
@@ -46,20 +50,74 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
     setState(() {
       _isLoading = true;
-      _emailSubmitted = false;
     });
 
-    // UI demonstration only.
-    // Connect this action to your authentication backend
-    // to actually send a password reset email.
-    await Future.delayed(const Duration(milliseconds: 700));
+    try {
+      final email = _emailController.text.trim().toLowerCase();
 
-    if (!mounted) return;
+      final response = await ApiService.post(
+        '/auth/forgot-password',
+        {
+          'email': email,
+        },
+      );
 
-    setState(() {
-      _isLoading = false;
-      _emailSubmitted = true;
-    });
+      if (!mounted) return;
+
+      if (response['success'] == true) {
+        final demoCode = response['demoCode']?.toString();
+
+        if (demoCode == null || demoCode.isEmpty) {
+          _showMessage(
+            'Verification code was not received.',
+            isError: true,
+          );
+          return;
+        }
+
+        _showMessage(
+          'Verification code generated successfully.',
+        );
+
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) => ResetPasswordScreen(
+              email: email,
+              demoCode: demoCode,
+            ),
+          ),
+        );
+      } else {
+        _showMessage(
+          response['message']?.toString() ??
+              'Could not generate verification code.',
+          isError: true,
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+
+      _showMessage(
+        'Connection error. Please check your internet connection.',
+        isError: true,
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  void _showMessage(String message, {bool isError = false}) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: isError ? Colors.red : Colors.green,
+      ),
+    );
   }
 
   void _backToLogin() {
@@ -112,10 +170,17 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     return InputDecoration(
       hintText: 'name@students.riphah.edu.pk',
       hintStyle: const TextStyle(fontSize: 12, color: grey),
-      prefixIcon: const Icon(Icons.email_outlined, color: grey, size: 19),
+      prefixIcon: const Icon(
+        Icons.email_outlined,
+        color: grey,
+        size: 19,
+      ),
       filled: true,
       fillColor: Colors.white,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 13, vertical: 15),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: 13,
+        vertical: 15,
+      ),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(11),
         borderSide: const BorderSide(color: border),
@@ -146,7 +211,10 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       backgroundColor: background,
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 17, vertical: 20),
+          padding: const EdgeInsets.symmetric(
+            horizontal: 17,
+            vertical: 20,
+          ),
           child: Form(
             key: _formKey,
             child: Column(
@@ -202,8 +270,12 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
 
                 const Text(
                   'No worries! Enter your university email address '
-                  'and we will help you reset your password.',
-                  style: TextStyle(fontSize: 13, height: 1.6, color: grey),
+                      'and we will help you reset your password.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.6,
+                    color: grey,
+                  ),
                 ),
 
                 const SizedBox(height: 30),
@@ -229,41 +301,6 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                   decoration: _emailDecoration(),
                 ),
 
-                if (_emailSubmitted) ...[
-                  const SizedBox(height: 18),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(13),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEAF8EF),
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    child: const Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(
-                          Icons.check_circle_outline,
-                          color: Colors.green,
-                          size: 20,
-                        ),
-                        SizedBox(width: 9),
-                        Expanded(
-                          child: Text(
-                            'Request completed in demo mode. '
-                            'Email sending will be available '
-                            'after connecting a reset service.',
-                            style: TextStyle(
-                              fontSize: 11,
-                              height: 1.5,
-                              color: Color(0xFF166534),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-
                 const SizedBox(height: 22),
 
                 SizedBox(
@@ -281,20 +318,20 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                     ),
                     child: _isLoading
                         ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                              color: Colors.white,
-                              strokeWidth: 2,
-                            ),
-                          )
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
                         : const Text(
-                            'Send Reset Link',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
+                      'Send Reset Code',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
                   ),
                 ),
 
@@ -311,7 +348,9 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    style: TextButton.styleFrom(foregroundColor: blue),
+                    style: TextButton.styleFrom(
+                      foregroundColor: blue,
+                    ),
                   ),
                 ),
 

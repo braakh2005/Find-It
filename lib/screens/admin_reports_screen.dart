@@ -1,7 +1,6 @@
-
 import 'package:flutter/material.dart';
 
-import '../db/database_service.dart';
+import '../services/api_service.dart';
 
 class AdminReportsScreen extends StatefulWidget {
   final String adminEmail;
@@ -12,8 +11,7 @@ class AdminReportsScreen extends StatefulWidget {
   });
 
   @override
-  State<AdminReportsScreen> createState() =>
-      _AdminReportsScreenState();
+  State<AdminReportsScreen> createState() => _AdminReportsScreenState();
 }
 
 class _AdminReportsScreenState extends State<AdminReportsScreen> {
@@ -32,27 +30,6 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
     _loadReports();
   }
 
-  String _safe(String value) {
-    return value.trim().replaceAll("'", "''");
-  }
-
-  // التحقق من صلاحية الأدمن.
-  Future<bool> _isAdmin(dynamic conn) async {
-    final email = _safe(widget.adminEmail.toLowerCase());
-
-    final result = await conn.execute('''
-      SELECT id
-      FROM users
-      WHERE LOWER(email) = '$email'
-        AND role = 'admin'
-        AND is_active = 1
-      LIMIT 1
-    ''');
-
-    return result.rows.isNotEmpty;
-  }
-
-  // تحميل التقارير من قاعدة البيانات.
   Future<void> _loadReports() async {
     if (!mounted) return;
 
@@ -61,37 +38,27 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
       _errorMessage = null;
     });
 
-    dynamic conn;
-
     try {
-      conn = await DatabaseService.getConnection();
+      final response = await ApiService.get(
+        '/reports/admin/reports?adminEmail=${Uri.encodeComponent(widget.adminEmail.trim())}',
+      );
 
-      if (!await _isAdmin(conn)) {
-        throw StateError('Admin account is invalid or inactive.');
+      if (response['success'] != true) {
+        throw Exception(
+          response['message']?.toString() ?? 'Failed to load reports',
+        );
       }
 
-      final result = await conn.execute('''
-        SELECT
-          r.id,
-          r.title,
-          r.type,
-          c.name AS category,
-          r.location,
-          r.description,
-          r.emoji,
-          r.status AS reportStatus,
-          u.name AS reportedBy
-        FROM reports r
-        LEFT JOIN categories c ON r.category_id = c.id
-        LEFT JOIN users u ON r.owner_id = u.id
-        ORDER BY r.created_at DESC
-      ''');
+      final rawReports = response['reports'];
 
-      // تحويل النتائج إلى قائمة من الخرائط بشكل صريح.
-      final List<Map<String, dynamic>> loadedReports =
-      result.rows.map<Map<String, dynamic>>((row) {
-        return Map<String, dynamic>.from(row.assoc());
-      }).toList();
+      if (rawReports is! List) {
+        throw Exception('Invalid reports response from server');
+      }
+
+      final loadedReports = rawReports
+          .whereType<Map>()
+          .map((report) => Map<String, dynamic>.from(report))
+          .toList();
 
       if (!mounted) return;
 
@@ -106,14 +73,9 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
         _errorMessage = e.toString();
         _isLoading = false;
       });
-    } finally {
-      if (conn != null) {
-        await conn.close();
-      }
     }
   }
 
-  // فلترة التقارير حسب النوع.
   List<Map<String, dynamic>> _filteredReports() {
     if (_filter == 'ALL') {
       return _reports;
@@ -132,7 +94,6 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
     );
   }
 
-  // حذف التقرير من قاعدة البيانات.
   Future<void> _deleteReport(String id) async {
     final confirm = await showDialog<bool>(
       context: context,
@@ -160,16 +121,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
 
     if (confirm != true) return;
 
-    dynamic conn;
-
     try {
-      conn = await DatabaseService.getConnection();
-
-      if (!await _isAdmin(conn)) {
-        _showMessage('Admin permission denied.');
-        return;
-      }
-
       final reportId = int.tryParse(id);
 
       if (reportId == null) {
@@ -177,33 +129,24 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
         return;
       }
 
-      // حذف الطلبات المرتبطة بالتقرير أولاً.
-      await conn.execute('''
-        DELETE FROM claims
-        WHERE report_id = $reportId
-      ''');
+      final response = await ApiService.delete(
+        '/reports/admin/reports/$reportId',
+        {'adminEmail': widget.adminEmail.trim()},
+      );
 
-      // حذف التقرير.
-      await conn.execute('''
-        DELETE FROM reports
-        WHERE id = $reportId
-      ''');
-
-      if (!mounted) return;
+      if (response['success'] != true) {
+        throw Exception(
+          response['message']?.toString() ?? 'Could not delete report',
+        );
+      }
 
       await _loadReports();
-
       _showMessage('Report deleted successfully.');
     } catch (e) {
       _showMessage('Could not delete report: $e');
-    } finally {
-      if (conn != null) {
-        await conn.close();
-      }
     }
   }
 
-  // تغيير حالة التقرير في قاعدة البيانات.
   Future<void> _changeStatus(String id, String status) async {
     const allowedStatuses = [
       'Active',
@@ -218,16 +161,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
       return;
     }
 
-    dynamic conn;
-
     try {
-      conn = await DatabaseService.getConnection();
-
-      if (!await _isAdmin(conn)) {
-        _showMessage('Admin permission denied.');
-        return;
-      }
-
       final reportId = int.tryParse(id);
 
       if (reportId == null) {
@@ -235,23 +169,24 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
         return;
       }
 
-      await conn.execute('''
-        UPDATE reports
-        SET status = '${_safe(status)}'
-        WHERE id = $reportId
-      ''');
+      final response = await ApiService.patch(
+        '/reports/admin/reports/$reportId/status',
+        {
+          'adminEmail': widget.adminEmail.trim(),
+          'status': status,
+        },
+      );
 
-      if (!mounted) return;
+      if (response['success'] != true) {
+        throw Exception(
+          response['message']?.toString() ?? 'Could not update report',
+        );
+      }
 
       await _loadReports();
-
       _showMessage('Report status updated to $status.');
     } catch (e) {
       _showMessage('Could not update report: $e');
-    } finally {
-      if (conn != null) {
-        await conn.close();
-      }
     }
   }
 
@@ -275,7 +210,6 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: const Color(0xFFF7F8FC),
-
       appBar: AppBar(
         title: const Text(
           'Manage Reports',
@@ -293,7 +227,6 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
           ),
         ],
       ),
-
       body: RefreshIndicator(
         onRefresh: _loadReports,
         child: Column(
@@ -320,8 +253,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
               )
                   : _errorMessage != null
                   ? ListView(
-                physics:
-                const AlwaysScrollableScrollPhysics(),
+                physics: const AlwaysScrollableScrollPhysics(),
                 children: [
                   const SizedBox(height: 80),
                   const Icon(
@@ -363,34 +295,26 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
                 children: const [
                   SizedBox(height: 100),
                   Center(
-                    child: Text(
-                      'No reports available.',
-                    ),
+                    child: Text('No reports available.'),
                   ),
                 ],
               )
                   : ListView.builder(
                 physics:
                 const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                ),
+                padding:
+                const EdgeInsets.symmetric(horizontal: 16),
                 itemCount: _filteredReports().length,
                 itemBuilder: (context, index) {
-                  final report =
-                  _filteredReports()[index];
-
+                  final report = _filteredReports()[index];
                   final id = report['id'].toString();
-
                   final status =
                   (report['reportStatus'] ?? 'Active')
                       .toString();
 
                   return Card(
                     color: Colors.white,
-                    margin: const EdgeInsets.only(
-                      bottom: 13,
-                    ),
+                    margin: const EdgeInsets.only(bottom: 13),
                     child: Padding(
                       padding: const EdgeInsets.all(12),
                       child: Column(
@@ -403,8 +327,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
                                 backgroundColor:
                                 const Color(0xFFE1E9FF),
                                 child: Text(
-                                  report['emoji']
-                                      ?.toString() ??
+                                  report['emoji']?.toString() ??
                                       '📦',
                                   style: const TextStyle(
                                     fontSize: 20,
@@ -457,7 +380,8 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
                                   ),
                                   PopupMenuItem(
                                     value: 'Rejected',
-                                    child: Text('Reject Report'),
+                                    child:
+                                    Text('Reject Report'),
                                   ),
                                   PopupMenuItem(
                                     value: 'Returned',
@@ -485,20 +409,13 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
                               ),
                             ],
                           ),
-
                           const SizedBox(height: 12),
-
                           Text(
-                            report['description']
-                                ?.toString() ??
+                            report['description']?.toString() ??
                                 '',
-                            style: const TextStyle(
-                              fontSize: 12,
-                            ),
+                            style: const TextStyle(fontSize: 12),
                           ),
-
                           const SizedBox(height: 8),
-
                           Row(
                             children: [
                               const Icon(
@@ -520,9 +437,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
                               ),
                             ],
                           ),
-
                           const SizedBox(height: 10),
-
                           Row(
                             mainAxisAlignment:
                             MainAxisAlignment.spaceBetween,
@@ -551,8 +466,7 @@ class _AdminReportsScreenState extends State<AdminReportsScreen> {
                                 child: Text(
                                   status,
                                   style: TextStyle(
-                                    color:
-                                    _statusColor(status),
+                                    color: _statusColor(status),
                                     fontWeight: FontWeight.bold,
                                     fontSize: 10,
                                   ),
