@@ -3,7 +3,7 @@
   "version": 2,
   "functions": {
     "api/index.ts": {
-      "includeFiles": "certs/ca.pem"
+      "includeFiles": "**/certs/**"
     }
   },
   "rewrites": [
