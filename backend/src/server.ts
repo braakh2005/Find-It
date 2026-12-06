@@ -2,6 +2,7 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+
 import { testConnection } from './config/db';
 import authRoutes from './routes/auth.routes';
 import categoryRoutes from './routes/category.routes';
@@ -12,7 +13,6 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-// Home
 app.get('/', (req, res) => {
   res.json({
     success: true,
@@ -20,7 +20,6 @@ app.get('/', (req, res) => {
   });
 });
 
-// Database Health
 app.get('/api/health/db', async (req, res) => {
   try {
     await testConnection();
@@ -30,7 +29,7 @@ app.get('/api/health/db', async (req, res) => {
       message: 'Aiven Database Connected Successfully',
     });
   } catch (error) {
-    console.error(error);
+    console.error('Database connection failed:', error);
 
     res.status(500).json({
       success: false,
@@ -39,13 +38,8 @@ app.get('/api/health/db', async (req, res) => {
   }
 });
 
-// Authentication APIs
 app.use('/api/auth', authRoutes);
 app.use('/api/categories', categoryRoutes);
 app.use('/api/reports', reportRoutes);
-// Start Server
-const PORT = Number(process.env.PORT) || 3000;
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Find It API running on port ${PORT}`);
-});
+export default app;
