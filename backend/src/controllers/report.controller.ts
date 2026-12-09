@@ -439,6 +439,11 @@ export const markLostItemFound = async (
   }
 };
 
+
+// POST /api/reports/:id/claim
+
+
+
 // POST /api/reports/:id/claim
 export const claimFoundItem = async (
   req: Request,
@@ -446,15 +451,70 @@ export const claimFoundItem = async (
 ) => {
   try {
     const id = Number(req.params.id);
-    const email = req.body.currentUserEmail;
 
-    if (!Number.isInteger(id) || id <= 0 || !email) {
+    const email = String(req.body.currentUserEmail || '')
+      .trim()
+      .toLowerCase();
+
+    // Receive each ownership proof field separately.
+    const itemDescription = String(
+      req.body.itemDescription || ''
+    ).trim();
+
+    const uniqueDetails = String(
+      req.body.uniqueDetails || ''
+    ).trim();
+
+    const lostLocation = String(
+      req.body.lostLocation || ''
+    ).trim();
+
+    const lostDate = String(
+      req.body.lostDate || ''
+    ).trim();
+
+    // Optional local image path.
+    const proofImagePath =
+      String(req.body.proofImagePath || '').trim() || null;
+
+    // Validate report ID and email.
+    if (
+      !Number.isInteger(id) ||
+      id <= 0 ||
+      !email
+    ) {
       return res.status(400).json({
         success: false,
-        message: 'Invalid report ID or email',
+        message: 'Invalid report ID or student email',
       });
     }
 
+    // Validate required proof fields.
+    if (
+      itemDescription.length < 3 ||
+      itemDescription.length > 1000 ||
+      uniqueDetails.length < 3 ||
+      uniqueDetails.length > 1000 ||
+      lostLocation.length < 3 ||
+      lostLocation.length > 255 ||
+      !lostDate ||
+      lostDate.length > 50
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please provide valid ownership proof information',
+      });
+    }
+
+    // Validate optional image path length.
+    if (proofImagePath && proofImagePath.length > 500) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid proof image path',
+      });
+    }
+
+    // Verify that the claimant is an active student.
     const userId = await findActiveStudent(email);
 
     if (!userId) {
@@ -464,9 +524,12 @@ export const claimFoundItem = async (
       });
     }
 
+    // Check that the report is an active FOUND report.
     const [reports]: any = await pool.execute(
       `SELECT owner_id, type, status
-       FROM reports WHERE id = ? LIMIT 1`,
+       FROM reports
+       WHERE id = ?
+       LIMIT 1`,
       [id]
     );
 
@@ -482,9 +545,12 @@ export const claimFoundItem = async (
       });
     }
 
+    // Prevent duplicate pending or approved claims.
     const [existing]: any = await pool.execute(
-      `SELECT id FROM claims
-       WHERE report_id = ? AND student_id = ?
+      `SELECT id
+       FROM claims
+       WHERE report_id = ?
+         AND student_id = ?
          AND claim_type = 'CLAIM'
          AND claim_status != 'Rejected'
        LIMIT 1`,
@@ -498,25 +564,47 @@ export const claimFoundItem = async (
       });
     }
 
+    // Save every proof field in its own database column.
     await pool.execute(
-      `INSERT INTO claims
-       (report_id, student_id, claim_type, claim_status)
-       VALUES (?, ?, 'CLAIM', 'Pending')`,
-      [id, userId]
+      `INSERT INTO claims (
+        report_id,
+        student_id,
+        claim_type,
+        claim_status,
+        item_description,
+        unique_details,
+        lost_location,
+        lost_date,
+        proof_image_path
+      )
+      VALUES (?, ?, 'CLAIM', 'Pending', ?, ?, ?, ?, ?)`,
+      [
+        id,
+        userId,
+        itemDescription,
+        uniqueDetails,
+        lostLocation,
+        lostDate,
+        proofImagePath,
+      ]
     );
 
     return res.status(201).json({
       success: true,
       message: 'Claim submitted successfully',
     });
+
   } catch (error) {
     console.error('Claim Found Item Error:', error);
+
     return res.status(500).json({
       success: false,
       message: 'Failed to submit claim',
     });
   }
 };
+
+
 
 // PATCH /api/reports/:id/returned
 export const markLostItemReturned = async (
@@ -892,6 +980,9 @@ export const deleteReportFromDatabase = async (
 };
 
 // GET /api/reports/admin/claims?adminEmail=...
+
+
+// GET /api/reports/admin/claims?adminEmail=...
 export const getAllClaimsFromDatabase = async (
   req: Request,
   res: Response
@@ -908,11 +999,12 @@ export const getAllClaimsFromDatabase = async (
       });
     }
 
+    // Verify active admin account.
     const [admins]: any = await pool.execute(
       `SELECT id FROM users
        WHERE LOWER(email) = ?
-       AND role = 'admin'
-       AND is_active = 1
+         AND role = 'admin'
+         AND is_active = 1
        LIMIT 1`,
       [adminEmail]
     );
@@ -924,6 +1016,7 @@ export const getAllClaimsFromDatabase = async (
       });
     }
 
+    // Retrieve claim information and individual proof fields.
     const [claims]: any = await pool.execute(
       `SELECT
         cl.id AS claim_id,
@@ -931,16 +1024,43 @@ export const getAllClaimsFromDatabase = async (
         cl.student_id,
         cl.claim_type,
         cl.claim_status,
+
+CASE
+  WHEN EXISTS (
+    SELECT 1
+    FROM claims approved_claim
+    WHERE approved_claim.report_id = cl.report_id
+      AND approved_claim.claim_type = 'CLAIM'
+      AND approved_claim.claim_status IN ('Approved', 'Completed')
+  )
+  THEN 1
+  ELSE 0
+END AS report_has_approved_claim,
+
+        cl.item_description,
+        cl.unique_details,
+        cl.lost_location,
+        cl.lost_date,
+        cl.proof_image_path,
         cl.created_at,
+
         r.title AS report_title,
         r.type AS report_type,
         r.location,
         r.status AS report_status,
+        r.image_url AS report_image,
+
         u.name AS student_name,
         u.email AS student_email
+
        FROM claims cl
-       JOIN reports r ON r.id = cl.report_id
-       JOIN users u ON u.id = cl.student_id
+
+       JOIN reports r
+         ON r.id = cl.report_id
+
+       JOIN users u
+         ON u.id = cl.student_id
+
        ORDER BY cl.created_at DESC`
     );
 
@@ -948,8 +1068,10 @@ export const getAllClaimsFromDatabase = async (
       success: true,
       data: claims,
     });
+
   } catch (error) {
     console.error('getAllClaimsFromDatabase error:', error);
+
     return res.status(500).json({
       success: false,
       message: 'Server error',
@@ -957,73 +1079,6 @@ export const getAllClaimsFromDatabase = async (
   }
 };
 
-// PATCH /api/reports/admin/claims/:claimId
-export const adminUpdateClaimStatus = async (
-  req: Request,
-  res: Response
-) => {
-  try {
-    const claimId = Number(req.params.claimId);
-    const adminEmail = String(req.body.adminEmail || '')
-      .trim()
-      .toLowerCase();
-    const newStatus = String(req.body.newStatus || '');
-
-    if (
-      !Number.isInteger(claimId) ||
-      claimId <= 0 ||
-      !adminEmail ||
-      !['Approved', 'Rejected'].includes(newStatus)
-    ) {
-      return res.status(400).json({
-        success: false,
-        message: 'Invalid input',
-      });
-    }
-
-    const [admins]: any = await pool.execute(
-      `SELECT id FROM users
-       WHERE LOWER(email) = ?
-       AND role = 'admin'
-       AND is_active = 1
-       LIMIT 1`,
-      [adminEmail]
-    );
-
-    if (!admins.length) {
-      return res.status(403).json({
-        success: false,
-        message: 'Admin access required',
-      });
-    }
-
-    const [result]: any = await pool.execute(
-      `UPDATE claims
-       SET claim_status = ?
-       WHERE id = ?
-       AND claim_status = 'Pending'`,
-      [newStatus, claimId]
-    );
-
-    if (result.affectedRows === 0) {
-      return res.status(404).json({
-        success: false,
-        message: 'Pending claim not found',
-      });
-    }
-
-    return res.status(200).json({
-      success: true,
-      message: `Claim ${newStatus.toLowerCase()} successfully`,
-    });
-  } catch (error) {
-    console.error('adminUpdateClaimStatus error:', error);
-    return res.status(500).json({
-      success: false,
-      message: 'Server error',
-    });
-  }
-};
 
 // GET /api/reports/admin/students?adminEmail=...
 export const getStudentsFromDatabase = async (
@@ -1359,3 +1414,201 @@ export const adminChangeReportStatus = async (
   }
 };
 
+
+// PATCH /api/reports/admin/claims/:claimId
+export const adminUpdateClaimStatus = async (
+  req: Request,
+  res: Response
+) => {
+  let connection: any;
+  let transactionStarted = false;
+
+  try {
+    const claimId = Number(req.params.claimId);
+
+    const adminEmail = String(req.body.adminEmail || '')
+      .trim()
+      .toLowerCase();
+
+    const newStatus = String(req.body.newStatus || '');
+
+    if (
+      !Number.isInteger(claimId) ||
+      claimId <= 0 ||
+      !adminEmail ||
+      !['Approved', 'Rejected'].includes(newStatus)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid input',
+      });
+    }
+
+    connection = await pool.getConnection();
+
+    await connection.beginTransaction();
+    transactionStarted = true;
+
+    // Verify active admin account.
+    const [admins]: any = await connection.execute(
+      `SELECT id
+       FROM users
+       WHERE LOWER(email) = ?
+         AND role = 'admin'
+         AND is_active = 1
+       LIMIT 1`,
+      [adminEmail]
+    );
+
+    if (!admins.length) {
+      await connection.rollback();
+      transactionStarted = false;
+
+      return res.status(403).json({
+        success: false,
+        message: 'Admin access required',
+      });
+    }
+
+    // Find the claim and its report.
+    const [initialClaims]: any = await connection.execute(
+      `SELECT report_id, claim_type
+       FROM claims
+       WHERE id = ?
+       LIMIT 1`,
+      [claimId]
+    );
+
+    if (
+      !initialClaims.length ||
+      initialClaims[0].claim_type !== 'CLAIM'
+    ) {
+      await connection.rollback();
+      transactionStarted = false;
+
+      return res.status(404).json({
+        success: false,
+        message: 'Claim not found',
+      });
+    }
+
+    const reportId = initialClaims[0].report_id;
+
+    // Lock the parent report.
+    // This serializes approval attempts for the same item.
+    const [reports]: any = await connection.execute(
+      `SELECT id
+       FROM reports
+       WHERE id = ?
+       FOR UPDATE`,
+      [reportId]
+    );
+
+    if (!reports.length) {
+      await connection.rollback();
+      transactionStarted = false;
+
+      return res.status(404).json({
+        success: false,
+        message: 'Report not found',
+      });
+    }
+
+    // Recheck the current claim after acquiring the report lock.
+    const [currentClaims]: any = await connection.execute(
+      `SELECT id, claim_status
+       FROM claims
+       WHERE id = ?
+         AND report_id = ?
+         AND claim_type = 'CLAIM'
+       LIMIT 1
+       FOR UPDATE`,
+      [claimId, reportId]
+    );
+
+    if (
+      !currentClaims.length ||
+      currentClaims[0].claim_status !== 'Pending'
+    ) {
+      await connection.rollback();
+      transactionStarted = false;
+
+      return res.status(409).json({
+        success: false,
+        message: 'This claim is no longer pending',
+      });
+    }
+
+    // Only one claim can be approved for the same report.
+    if (newStatus === 'Approved') {
+      const [approvedClaims]: any = await connection.execute(
+        `SELECT id
+         FROM claims
+         WHERE report_id = ?
+           AND claim_type = 'CLAIM'
+           AND claim_status IN ('Approved', 'Completed')
+           AND id != ?
+         LIMIT 1`,
+        [reportId, claimId]
+      );
+
+      if (approvedClaims.length > 0) {
+        await connection.rollback();
+        transactionStarted = false;
+
+        return res.status(409).json({
+          success: false,
+          message:
+            'Another student has already been approved for this item. '
+            + 'Only one claim can be approved.',
+        });
+      }
+    }
+
+    // Update the selected claim.
+    const [result]: any = await connection.execute(
+      `UPDATE claims
+       SET claim_status = ?
+       WHERE id = ?
+         AND claim_status = 'Pending'
+         AND claim_type = 'CLAIM'`,
+      [newStatus, claimId]
+    );
+
+    if (result.affectedRows === 0) {
+      await connection.rollback();
+      transactionStarted = false;
+
+      return res.status(409).json({
+        success: false,
+        message: 'Claim could not be updated',
+      });
+    }
+
+    await connection.commit();
+    transactionStarted = false;
+
+    return res.status(200).json({
+      success: true,
+      message: `Claim ${newStatus.toLowerCase()} successfully`,
+    });
+
+  } catch (error) {
+    if (connection && transactionStarted) {
+      await connection.rollback();
+      transactionStarted = false;
+    }
+
+    console.error('adminUpdateClaimStatus error:', error);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Server error',
+    });
+
+  } finally {
+    if (connection) {
+      connection.release();
+    }
+  }
+};

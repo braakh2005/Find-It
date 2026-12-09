@@ -1,45 +1,26 @@
 
 import 'dotenv/config';
-import express from 'express';
-import cors from 'cors';
-
+import app from './app';
 import { testConnection } from './config/db';
-import authRoutes from './routes/auth.routes';
-import categoryRoutes from './routes/category.routes';
-import reportRoutes from './routes/report.routes';
 
-const app = express();
+const PORT = Number(process.env.PORT) || 3000;
 
-app.use(cors());
-app.use(express.json());
-
-app.get('/', (req, res) => {
-  res.json({
-    success: true,
-    message: 'Find It API is running',
-  });
-});
-
-app.get('/api/health/db', async (req, res) => {
+const startServer = async () => {
   try {
+    console.log('Connecting to Aiven Database...');
+
     await testConnection();
 
-    res.status(200).json({
-      success: true,
-      message: 'Aiven Database Connected Successfully',
+    console.log('Database connection successful!');
+
+    app.listen(PORT, () => {
+      console.log(`Find It API is running on port ${PORT}`);
+      console.log(`Local URL: http://localhost:${PORT}`);
     });
   } catch (error) {
-    console.error('Database connection failed:', error);
-
-    res.status(500).json({
-      success: false,
-      message: 'Database Connection Failed',
-    });
+    console.error('Server startup failed:', error);
+    process.exit(1);
   }
-});
+};
 
-app.use('/api/auth', authRoutes);
-app.use('/api/categories', categoryRoutes);
-app.use('/api/reports', reportRoutes);
-
-export default app;
+startServer();
